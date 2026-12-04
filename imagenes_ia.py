@@ -78,7 +78,7 @@ import claude_director as _claude
 # ─────────────────────────────────────────────────────────────────────────────
 
 ROUTE_PREFIX = os.environ.get("IMAGENES_PREFIX", "/imagenes").rstrip("/")
-VERSION = "2.99.24"   # subí este número cada vez que cambiamos el archivo
+VERSION = "2.99.25"   # subí este número cada vez que cambiamos el archivo
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 FAL_API_KEY = os.getenv("FAL_KEY", "") or os.getenv("FAL_API_KEY", "")
@@ -5481,11 +5481,14 @@ def _prompt_a_json(texto: str, p: Dict[str, Any]) -> str:
         "tarea": ("Generá UNA foto siguiendo TODO este JSON. Ningún campo es opcional ni decorativo: "
                   "si algo no entra, no lo inventes ni lo saltees."),
         "lo_pedido_por_la_usuaria (máxima prioridad)": oblig,
-        "nivel_de_detalle (obligatorio, es lo que hace que parezca una foto real)": DETALLE_WOW,
         "instrucciones_completas": bloques,
         "control_final": ("Antes de entregar, revisá uno por uno los campos de 'lo_pedido_por_la_usuaria' "
                           "y que la prenda sea IDÉNTICA a las fotos reales del producto."),
     }
+    # El bloque de detalle (poros, vello, hilo…) es OPCIONAL y viene apagado: el JSON vuelve a ser el de antes de
+    # sumarlo, que es con el que ella no tenía bloqueos. Se prende con el tilde "Detalle máximo".
+    if str(p.get("detalle_max", "")).lower() in ("si", "sí", "1", "on", "true"):
+        d = {k: v for k, v in list(d.items())[:2]} | {"nivel_de_detalle (obligatorio, es lo que hace que parezca una foto real)": DETALLE_WOW} | {k: v for k, v in list(d.items())[2:]}
     return json.dumps(d, ensure_ascii=False, indent=1)
 
 
@@ -11845,6 +11848,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div><label>📸 Cámara <span class="q" title="El look de una de las mejores cámaras del mundo (medio formato, Leica, película, celular…). Vacío = como siempre.">?</span></label><select id="g-camara-foto">%%CAMFOTOOPTS%%</select></div>
       <div><label>🏃 Movimiento <span class="q" title="Fotos de personas en movimiento: congelado, barrido con el fondo corrido, estela, flash con arrastre, caminando, saltando, girando, corriendo. Vacío = quieta, como siempre.">?</span></label><select id="g-movimiento">%%MOVOPTS%%</select></div>
     </div>
+    <label class="pk" style="margin:2px 0 2px"><input type="checkbox" id="g-detalle-max"> 🔬 Detalle máximo dentro del JSON (poros, vello, hilo de las costuras) <span class="q" title="Suma al JSON una lista de detalles físicos que tienen que verse al 100% de zoom. Viene apagado: con ropa interior puede hacer que el filtro de Google bloquee más. Probalo en tomas de ropa, no de lencería.">?</span></label>
     <label class="pk" style="margin:2px 0 6px"><input type="checkbox" id="g-prompt-json" checked> 🧩 Mandar el prompt en JSON (sólo Nano Banana) <span class="q" title="El mismo pedido, ordenado en campos: lo que pediste (prenda, color, pose, lugar, luz, cámara) arriba de todo y el resto de las reglas en bloques con título. Sirve cuando sentís que con un texto tan largo elige qué tomar y qué no. Seedream sigue con texto corrido, que es como mejor anda. Si el texto se bloquea por el pedido, se reintenta solo en JSON (no con nenes). Vale también para Storyboard y Reels.">?</span></label>
     <div class="hint" id="g-json-stats" style="margin:-4px 0 6px"></div>
     <p class="hint" style="margin:2px 0 8px">✨ En <b>Automático</b> la app elige, para cada toma, la lente, la cámara y el movimiento que mejor le van a la prenda, la escena, el estilo y la pose (ej.: calle y caminando → 35 mm + Sony A1; lencería → 85 mm retrato + Hasselblad; detalle de tela → macro). Si sabés lo que querés, elegilo a mano.</p>
@@ -13473,6 +13477,7 @@ function genParams(){return {tela:$("#g-tela").value, estilo_avatar:$("#g-estilo
   producto_manual:($("#g-producto-manual")?$("#g-producto-manual").value:""),
   piezas:($("#g-piezas")?$("#g-piezas").value:""),
   prompt_json:($("#g-prompt-json")&&$("#g-prompt-json").checked?"si":""),
+  detalle_max:($("#g-detalle-max")&&$("#g-detalle-max").checked?"si":""),
   pareo:($("#g-pareo")?$("#g-pareo").value:""),
   ajustes:($("#g-ajustes")?$("#g-ajustes").value:""),
   lente:($("#g-lente")?$("#g-lente").value:"auto"),camara_foto:($("#g-camara-foto")?$("#g-camara-foto").value:"auto"),
