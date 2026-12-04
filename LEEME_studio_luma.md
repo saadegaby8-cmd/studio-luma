@@ -4095,3 +4095,10 @@ Reemplaza al "ajuste" que sólo se veía (si una lista lo tenía, se sigue aplic
 
 Cada bloqueo del motor deja una línea en el log: `[foto] BLOQUEADA · motivo=… · pedido en JSON|texto · N imágenes`.
 Antes sólo se veía que la toma no salía; no se podía saber si era el pedido o la imagen, ni en qué formato iba.
+
+## Fotos v2.99.24 — El reintento de una pose bloqueada respeta el JSON, y el error dice que fueron dos intentos
+
+Cuando el motor bloquea una pose escrita o copiada, la app reintenta sola la versión "de catálogo" sin la foto de
+referencia. Ese reintento iba siempre en texto: con "Prompt en JSON" tildado, el diagnóstico mostraba un pedido en
+texto y parecía que el JSON no se usaba. Ahora el reintento va en el formato elegido, y si se bloquean los dos el
+mensaje lo dice y trae el motivo de cada uno.
