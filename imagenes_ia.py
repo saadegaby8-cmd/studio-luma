@@ -78,7 +78,7 @@ import claude_director as _claude
 # ─────────────────────────────────────────────────────────────────────────────
 
 ROUTE_PREFIX = os.environ.get("IMAGENES_PREFIX", "/imagenes").rstrip("/")
-VERSION = "2.99.23"   # subí este número cada vez que cambiamos el archivo
+VERSION = "2.99.24"   # subí este número cada vez que cambiamos el archivo
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 FAL_API_KEY = os.getenv("FAL_KEY", "") or os.getenv("FAL_API_KEY", "")
@@ -9954,7 +9954,19 @@ async def _do_generate(payload: Dict[str, Any]) -> Dict[str, Any]:
                                         "prenda: copiá EXACTOS diseño, estampa, color y terminaciones):"})
                 parts_s.append(_img_part(_b3))
                 _ix += 1
-            img_bytes = await gemini_generate(parts_s, settings, aspect, image_size)
+            # El reintento respeta el formato elegido: con "Prompt en JSON" tildado también va en JSON (antes iba
+            # siempre en texto, y el diagnóstico mostraba ese texto como si el JSON no se hubiera usado).
+            if _con_json:
+                parts_s[0] = {"text": _prompt_a_json(prompt_s, _params_s)}
+            try:
+                img_bytes = await gemini_generate(parts_s, settings, aspect, image_size)
+            except HTTPException as ge2:
+                if getattr(ge2, "status_code", 0) == 422:
+                    _f = "JSON" if _con_json else "texto"
+                    raise HTTPException(422, f"Bloqueada DOS veces (las dos con el pedido en {_f}): primero la toma como la pediste "
+                                             f"y después su versión de catálogo, sin la foto de referencia. Primer bloqueo: "
+                                             f"{str(getattr(ge, 'detail', ''))[:120]} · Segundo: {str(getattr(ge2, 'detail', ''))[:160]}")
+                raise
             parts = parts_s
             note += " · reintento con la pose en versión de catálogo (Gemini bloqueó la original)"
         elif blocked and mode == "on_model" and (
