@@ -78,7 +78,7 @@ import claude_director as _claude
 # ─────────────────────────────────────────────────────────────────────────────
 
 ROUTE_PREFIX = os.environ.get("IMAGENES_PREFIX", "/imagenes").rstrip("/")
-VERSION = "2.99.22"   # subí este número cada vez que cambiamos el archivo
+VERSION = "2.99.23"   # subí este número cada vez que cambiamos el archivo
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 FAL_API_KEY = os.getenv("FAL_KEY", "") or os.getenv("FAL_API_KEY", "")
@@ -4491,6 +4491,7 @@ async def gemini_generate(parts: List[Dict[str, Any]], settings: Dict[str, Any],
     pf = data.get("promptFeedback", {}) or {}
     if not candidates:
         br = pf.get("blockReason", "")
+        print(f"[foto] BLOQUEADA ANTES DE GENERAR · motivo del pedido={br or pf}")
         raise HTTPException(422, f"La API no devolvió imagen. Motivo del prompt: {br or pf}")
 
     cand = candidates[0]
@@ -4528,6 +4529,8 @@ async def gemini_generate(parts: List[Dict[str, Any]], settings: Dict[str, Any],
                           "ts": int(time.time())}, ttl=7200)
         except Exception:
             pass
+        _fmt = "JSON" if next((x.get("text", "") for x in parts if x.get("text")), "").lstrip().startswith("{") else "texto"
+        print(f"[foto] BLOQUEADA · motivo={motivo}{extra} · pedido en {_fmt} · {len(parts) // 2} imágenes de referencia")
         raise HTTPException(
             422, f"El modelo bloqueó la imagen por su filtro (motivo: {motivo}).{extra} "
                  f"Probá modo Producto, o reformulá. {txt[:160]}")

@@ -4090,3 +4090,8 @@ En la lista de precios: "Cambiar todos los precios: [ % ] [redondeo] ⬆ Aumenta
 Cambia los precios CARGADOS (lista y catálogo), conservando el formato de cada uno; redondeo opcional a $10,
 $100 o $1.000. Guarda cómo estaban para deshacer el último cambio. `POST /catalogo/api/{cid}/precios_pct`.
 Reemplaza al "ajuste" que sólo se veía (si una lista lo tenía, se sigue aplicando y ofrece quitarlo).
+
+## Fotos v2.99.23 — Los bloqueos quedan anotados con su motivo
+
+Cada bloqueo del motor deja una línea en el log: `[foto] BLOQUEADA · motivo=… · pedido en JSON|texto · N imágenes`.
+Antes sólo se veía que la toma no salía; no se podía saber si era el pedido o la imagen, ni en qué formato iba.
