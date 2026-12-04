@@ -4113,3 +4113,10 @@ JSON, no se le bloqueaba. Se saca del JSON por defecto y queda como tilde aparte
 `IMAGE_OTHER` / `OTHER` se trataba igual que `IMAGE_SAFETY`. No es lo mismo: es el motor que no entrega la imagen
 sin dar motivo. Ahora se repite una vez pidiendo texto + imagen (como antes del 19/11) y el mensaje ya no dice
 "bloqueó por su filtro". Queda anotado en el log.
+
+## Fotos v2.99.27 — IMAGE_OTHER: reintento sin las fotos extra del personaje
+
+Se sacó el reintento "texto + imagen" de la v2.99.26 (era una suposición equivocada). Lo que muestran los
+registros: del 24/11 al 4/12, las 7 tomas que fallaron con este patrón llevaban las 4 fotos extra del personaje
+(Cara HD, ojos macro, perfil, cuerpo entero); las tomas con el avatar solo o sin avatar salieron. Ante
+IMAGE_OTHER, la toma se repite una vez sin esas fotos extra (queda la foto principal del avatar), mismo pedido.
