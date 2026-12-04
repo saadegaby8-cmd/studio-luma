@@ -78,7 +78,7 @@ import claude_director as _claude
 # ─────────────────────────────────────────────────────────────────────────────
 
 ROUTE_PREFIX = os.environ.get("IMAGENES_PREFIX", "/imagenes").rstrip("/")
-VERSION = "2.99.25"   # subí este número cada vez que cambiamos el archivo
+VERSION = "2.99.26"   # subí este número cada vez que cambiamos el archivo
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 FAL_API_KEY = os.getenv("FAL_KEY", "") or os.getenv("FAL_API_KEY", "")
@@ -4512,6 +4512,13 @@ async def gemini_generate(parts: List[Dict[str, Any]], settings: Dict[str, Any],
     motivo = fr or br or "desconocido"
     safety_like = {"SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT",
                    "IMAGE_RECITATION", "RECITATION", "BLOCKLIST", "IMAGE_OTHER"}
+    # IMAGE_OTHER / OTHER NO es el filtro de contenido (ese es IMAGE_SAFETY): es un "no pude" sin motivo, y muchas
+    # veces sale a la segunda. Se repite una vez, pidiendo texto + imagen como se hacía antes del 19/11 (desde ese
+    # día se pide sólo imagen, y es lo único que cambió en cómo se le habla al motor).
+    if motivo in ("IMAGE_OTHER", "OTHER") and not blocked and not settings.get("_reintento"):
+        print(f"[foto] {motivo} (no es el filtro de contenido): se repite una vez con texto + imagen")
+        return await gemini_generate(parts, {**settings, "_reintento": True, "_con_texto": not settings.get("_con_texto")},
+                                     aspect, image_size, save_prompt=False)
     if motivo in safety_like or blocked or br:
         extra = (" Categorías: " + ", ".join(blocked)) if blocked else ""
         # Guardamos el PROMPT exacto que fue bloqueado, para poder verlo en el
@@ -4532,8 +4539,9 @@ async def gemini_generate(parts: List[Dict[str, Any]], settings: Dict[str, Any],
         _fmt = "JSON" if next((x.get("text", "") for x in parts if x.get("text")), "").lstrip().startswith("{") else "texto"
         print(f"[foto] BLOQUEADA · motivo={motivo}{extra} · pedido en {_fmt} · {len(parts) // 2} imágenes de referencia")
         raise HTTPException(
-            422, f"El modelo bloqueó la imagen por su filtro (motivo: {motivo}).{extra} "
-                 f"Probá modo Producto, o reformulá. {txt[:160]}")
+            422, (f"El motor no entregó la imagen (motivo: {motivo}; no es el filtro de contenido), dos veces seguidas. {txt[:160]}"
+                  if motivo in ("IMAGE_OTHER", "OTHER") and not blocked else
+                  f"El modelo bloqueó la imagen por su filtro (motivo: {motivo}).{extra} Probá modo Producto, o reformulá. {txt[:160]}"))
     # Sin imagen y sin bloqueo (MAX_TOKENS / STOP): se repite una vez, del otro modo (con texto + imagen).
     if motivo in ("MAX_TOKENS", "STOP") and not settings.get("_reintento"):
         print(f"[gemini] no vino imagen ({motivo}); se repite una vez")

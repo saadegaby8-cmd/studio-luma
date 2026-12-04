@@ -4107,3 +4107,9 @@ mensaje lo dice y trae el motivo de cada uno.
 
 El bloque `nivel_de_detalle` (poros, vello, hilo…) se había sumado al JSON el 18/11. Ella reporta que antes, con
 JSON, no se le bloqueaba. Se saca del JSON por defecto y queda como tilde aparte, apagado: "🔬 Detalle máximo".
+
+## Fotos v2.99.26 — IMAGE_OTHER no es el filtro de contenido: se reintenta
+
+`IMAGE_OTHER` / `OTHER` se trataba igual que `IMAGE_SAFETY`. No es lo mismo: es el motor que no entrega la imagen
+sin dar motivo. Ahora se repite una vez pidiendo texto + imagen (como antes del 19/11) y el mensaje ya no dice
+"bloqueó por su filtro". Queda anotado en el log.
