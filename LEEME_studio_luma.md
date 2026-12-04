@@ -4120,3 +4120,8 @@ Se sacó el reintento "texto + imagen" de la v2.99.26 (era una suposición equiv
 registros: del 24/11 al 4/12, las 7 tomas que fallaron con este patrón llevaban las 4 fotos extra del personaje
 (Cara HD, ojos macro, perfil, cuerpo entero); las tomas con el avatar solo o sin avatar salieron. Ante
 IMAGE_OTHER, la toma se repite una vez sin esas fotos extra (queda la foto principal del avatar), mismo pedido.
+
+## Fotos v2.99.28 — Fuera el reintento sin fotos extra del personaje
+
+La prueba real lo descartó: 4 tomas se repitieron sin las fotos extra (avatar + producto solamente) y volvieron a
+dar IMAGE_OTHER. Se quita ese reintento (eran llamadas pagas de más). Queda el registro de cada bloqueo.

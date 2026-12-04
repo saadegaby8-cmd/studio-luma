@@ -78,7 +78,7 @@ import claude_director as _claude
 # ─────────────────────────────────────────────────────────────────────────────
 
 ROUTE_PREFIX = os.environ.get("IMAGENES_PREFIX", "/imagenes").rstrip("/")
-VERSION = "2.99.27"   # subí este número cada vez que cambiamos el archivo
+VERSION = "2.99.28"   # subí este número cada vez que cambiamos el archivo
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 FAL_API_KEY = os.getenv("FAL_KEY", "") or os.getenv("FAL_API_KEY", "")
@@ -4512,21 +4512,8 @@ async def gemini_generate(parts: List[Dict[str, Any]], settings: Dict[str, Any],
     motivo = fr or br or "desconocido"
     safety_like = {"SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT",
                    "IMAGE_RECITATION", "RECITATION", "BLOCKLIST", "IMAGE_OTHER"}
-    # IMAGE_OTHER / OTHER NO es el filtro de contenido (ese es IMAGE_SAFETY). En los registros, TODAS las tomas que
-    # fallaron con este motivo llevaban las fotos extra del personaje (Cara HD, ojos en macro, perfil, cuerpo entero)
-    # y ninguna con esas fotos salió; con el avatar solo, o sin avatar, salen. Se repite UNA vez sin esas fotos extra
-    # (queda la foto principal del avatar), con el mismo pedido y el mismo formato.
-    if motivo in ("IMAGE_OTHER", "OTHER") and not blocked and not settings.get("_reintento"):
-        _sin, _i, _n = [], 0, 0
-        while _i < len(parts):
-            if "LA MISMA MODELO del avatar" in str(parts[_i].get("text", "")) and _i + 1 < len(parts) and not parts[_i + 1].get("text"):
-                _i += 2; _n += 1
-                continue
-            _sin.append(parts[_i]); _i += 1
-        if _n:
-            print(f"[foto] {motivo} con {_n} fotos extra del personaje: se repite sin ellas (queda el avatar)")
-            return await gemini_generate(_sin, {**settings, "_reintento": True}, aspect, image_size, save_prompt=False)
-        print(f"[foto] {motivo} sin fotos extra del personaje: no hay reintento")
+    # IMAGE_OTHER / OTHER no es el filtro de contenido (ese es IMAGE_SAFETY). Se probó reintentar sin las fotos extra
+    # del personaje y no cambió nada (4/12): no se reintenta acá, para no pagar llamadas que no sirven.
     if motivo in safety_like or blocked or br:
         extra = (" Categorías: " + ", ".join(blocked)) if blocked else ""
         # Guardamos el PROMPT exacto que fue bloqueado, para poder verlo en el
