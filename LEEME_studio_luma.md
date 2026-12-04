@@ -4102,3 +4102,8 @@ Cuando el motor bloquea una pose escrita o copiada, la app reintenta sola la ver
 referencia. Ese reintento iba siempre en texto: con "Prompt en JSON" tildado, el diagnóstico mostraba un pedido en
 texto y parecía que el JSON no se usaba. Ahora el reintento va en el formato elegido, y si se bloquean los dos el
 mensaje lo dice y trae el motivo de cada uno.
+
+## Fotos v2.99.25 — El JSON vuelve a ser el de antes; el bloque de detalle queda opcional
+
+El bloque `nivel_de_detalle` (poros, vello, hilo…) se había sumado al JSON el 18/11. Ella reporta que antes, con
+JSON, no se le bloqueaba. Se saca del JSON por defecto y queda como tilde aparte, apagado: "🔬 Detalle máximo".
