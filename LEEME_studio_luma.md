@@ -4125,3 +4125,14 @@ IMAGE_OTHER, la toma se repite una vez sin esas fotos extra (queda la foto princ
 
 La prueba real lo descartó: 4 tomas se repitieron sin las fotos extra (avatar + producto solamente) y volvieron a
 dar IMAGE_OTHER. Se quita ese reintento (eran llamadas pagas de más). Queda el registro de cada bloqueo.
+
+## Prospectos v1.0.0 — a quién ofrecerle el catálogo (`/prospectos`)
+
+Módulo nuevo `prospectos_luma.py`, pestaña "📇 Prospectos". Lista de locales, revendedoras y distribuidores
+(nombre, ciudad, provincia, WhatsApp, Instagram, tipo, estado, nota), guardada en Redis por cuenta.
+
+- Se cargan de a uno o pegando una lista entera; no repite teléfono ni Instagram. Los teléfonos argentinos se
+  normalizan al formato de WhatsApp (0351 15 555-1234 → 5493515551234).
+- Cada contacto tiene un botón que abre WhatsApp con el mensaje ya escrito (`{nombre}`, `{ciudad}`, `{catalogo}`,
+  `{precios}`) y, al tocarlo, queda como "ya le escribí". **La app no envía nada sola**: sale del teléfono de ella.
+- Toma solo el link del catálogo publicado más reciente. Filtros por estado, provincia y búsqueda.
