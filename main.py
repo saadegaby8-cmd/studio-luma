@@ -39,6 +39,7 @@ from cine_luma import router as cine_router  # noqa: E402
 from lumen import router as lumen_router, VERSION as VERSION_LUMEN  # noqa: E402
 from lumen_corto import router as lumen_corto_router  # noqa: E402
 from catalogo_luma import router as catalogo_router  # noqa: E402
+from prospectos_luma import router as prospectos_router  # noqa: E402
 from clips_luma import router as clips_router  # noqa: E402
 
 app = FastAPI(title="Studio Luma", version=VERSION)
@@ -95,6 +96,7 @@ app.include_router(comerciales_router)  # videos comerciales estilo campaña (Kl
 app.include_router(cambios_router)      # cambio de conjunto (la modelo se trae el siguiente al pecho) en /cambios
 app.include_router(filmado_router)      # reel filmado de cero, toma por toma (reference-to-video) en /filmado
 app.include_router(storyboard_router)  # el storyboard: guion → cuadros → video
+app.include_router(prospectos_router)   # PROSPECTOS: a quién ofrecerle el catálogo, con WhatsApp de un toque (/prospectos)
 app.include_router(catalogo_router)     # CATÁLOGO: el libro digital para el celular (/catalogo y el link público /c/…)
 app.include_router(lumen_corto_router)  # LUMEN · CORTO: la película con historia (antes que /lumen/{…})
 app.include_router(lumen_router)        # LUMEN: el programa 3D (proyectos, editor, celular como cámara) en /lumen
