@@ -4136,3 +4136,11 @@ Módulo nuevo `prospectos_luma.py`, pestaña "📇 Prospectos". Lista de locales
 - Cada contacto tiene un botón que abre WhatsApp con el mensaje ya escrito (`{nombre}`, `{ciudad}`, `{catalogo}`,
   `{precios}`) y, al tocarlo, queda como "ya le escribí". **La app no envía nada sola**: sale del teléfono de ella.
 - Toma solo el link del catálogo publicado más reciente. Filtros por estado, provincia y búsqueda.
+
+## Prospectos v1.1.0 — Buscar locales en el mapa
+
+Botón "Buscar en toda la Argentina": el servidor consulta el mapa abierto (OpenStreetMap, Overpass) provincia por
+provincia y trae los locales de lencería y corsetería con lo que tengan cargado (teléfono, Instagram, dirección).
+Muestra cuántos encontró y cuántos tienen contacto; no suma nada hasta que ella toca "Sumar". No repite los que
+ya están. Lo encontrado queda en memoria (se pierde con un reinicio; la lista ya sumada no). Un teléfono que en el
+mapa figura como fijo se anota en la nota, porque puede no tener WhatsApp.
