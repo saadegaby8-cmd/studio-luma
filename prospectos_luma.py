@@ -15,13 +15,14 @@ import secrets
 import time
 from typing import Any, Dict, List
 
+import httpx
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from imagenes_ia import _pfx, kv, session_sub_from_request, set_current_sub
 
 router = APIRouter()
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PREF = "/prospectos"
 API = PREF + "/api"
 MAX = 3000
@@ -163,6 +164,132 @@ async def api_agregar(request: Request, payload: Dict[str, Any] = Body(...)) -> 
     return {"ok": True, "sumados": sumados, "repetidos": repetidos, "sin_nombre": sin_nombre, "lista": L}
 
 
+# ───────── Buscar locales en el mapa abierto (OpenStreetMap) ─────────
+# Lo hace el SERVIDOR, provincia por provincia, y deja lo encontrado en memoria para que ella lo revise antes de sumarlo.
+OSM_URLS = ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
+PROVINCIAS = {"B": "Buenos Aires", "C": "CABA", "K": "Catamarca", "H": "Chaco", "U": "Chubut", "X": "Córdoba", "W": "Corrientes",
+              "E": "Entre Ríos", "P": "Formosa", "Y": "Jujuy", "L": "La Pampa", "F": "La Rioja", "M": "Mendoza", "N": "Misiones",
+              "Q": "Neuquén", "R": "Río Negro", "A": "Salta", "J": "San Juan", "D": "San Luis", "Z": "Santa Cruz", "S": "Santa Fe",
+              "G": "Santiago del Estero", "V": "Tierra del Fuego", "T": "Tucumán"}
+_BUSQ: Dict[str, Dict[str, Any]] = {}
+
+
+def _osm_consulta(cod: str) -> str:
+    return (f'[out:json][timeout:60];area["ISO3166-2"="AR-{cod}"]->.a;('
+            'nwr["shop"="lingerie"](area.a);'
+            'nwr["shop"="clothes"]["clothes"~"underwear|lingerie"](area.a);'
+            'nwr["shop"]["name"~"Lencer|Corseter|Lingerie|Ropa Interior",i](area.a);'
+            ');out center tags;')
+
+
+def _osm_a_prospecto(el: Dict[str, Any], prov: str) -> Dict[str, Any] | None:
+    t = el.get("tags") or {}
+    nombre = _t(t.get("name"), 80)
+    if not nombre:
+        return None
+    wa = t.get("contact:whatsapp") or t.get("whatsapp") or ""
+    cel = t.get("contact:mobile") or t.get("mobile") or ""
+    fijo = t.get("contact:phone") or t.get("phone") or ""
+    crudo = str(wa or cel or fijo).split(";")[0]
+    calle = _t(" ".join(x for x in (t.get("addr:street"), t.get("addr:housenumber")) if x), 80)
+    ig = t.get("contact:instagram") or t.get("instagram") or ""
+    web = _t(t.get("website") or t.get("contact:website"), 80)
+    if not ig and "instagram.com/" in web:
+        ig, web = web, ""
+    nota = " · ".join(x for x in (calle, web, "" if (wa or cel or not fijo) else "el teléfono puede ser fijo") if x)
+    return {"nombre": nombre, "ciudad": _t(t.get("addr:city") or t.get("addr:suburb") or t.get("addr:town"), 60), "provincia": prov,
+            "tel": _tel(crudo), "ig": _ig(ig), "nota": nota, "tipo": "local"}
+
+
+async def _osm_buscar(sub: str) -> None:
+    b = _BUSQ[sub]
+    vistos = set()
+    try:
+        async with httpx.AsyncClient(timeout=90, headers={"User-Agent": "catalogo-app/1.0"}) as cli:
+            for cod, prov in PROVINCIAS.items():
+                b["ahora"] = prov
+                datos = None
+                for intento in range(4):
+                    try:
+                        r = await cli.post(OSM_URLS[intento % len(OSM_URLS)], data={"data": _osm_consulta(cod)})
+                        if r.status_code == 200:
+                            datos = r.json(); break
+                        b["ultimo_error"] = f"{prov}: el mapa respondió {r.status_code}"
+                    except Exception as e:
+                        b["ultimo_error"] = f"{prov}: {type(e).__name__}"
+                    await asyncio.sleep(4 + 6 * intento)
+                if datos is None:
+                    b["fallaron"].append(prov)
+                else:
+                    for el in datos.get("elements") or []:
+                        p = _osm_a_prospecto(el, prov)
+                        clave = (p or {}).get("tel") or ((p or {}).get("nombre", "").lower(), (p or {}).get("ciudad", "").lower())
+                        if p and clave not in vistos:
+                            vistos.add(clave); b["hallados"].append(p)
+                b["hechas"] += 1
+                await asyncio.sleep(1.5)
+    except Exception as e:
+        b["ultimo_error"] = f"{type(e).__name__}: {e}"[:200]
+    b["ahora"] = ""; b["listo"] = True
+    print(f"[prospectos] búsqueda en el mapa: {len(b['hallados'])} locales · sin respuesta: {b['fallaron']}", flush=True)
+
+
+def _busq_resumen(b: Dict[str, Any] | None) -> Dict[str, Any]:
+    if not b:
+        return {"hay": False}
+    H = b["hallados"]
+    por: Dict[str, int] = {}
+    for x in H:
+        por[x["provincia"]] = por.get(x["provincia"], 0) + 1
+    return {"hay": True, "listo": b["listo"], "hechas": b["hechas"], "total_prov": len(PROVINCIAS), "ahora": b["ahora"], "fallaron": b["fallaron"],
+            "ultimo_error": b.get("ultimo_error", ""), "hallados": len(H), "con_tel": sum(1 for x in H if x["tel"]),
+            "con_ig": sum(1 for x in H if x["ig"] and not x["tel"]), "por_provincia": por, "muestra": H[:8]}
+
+
+@router.post(API + "/buscar")
+async def api_buscar(request: Request) -> Dict[str, Any]:
+    """Arranca la búsqueda de locales de lencería y corsetería de todo el país en el mapa abierto. No suma nada todavía."""
+    sub = session_sub_from_request(request) or ""
+    b = _BUSQ.get(sub)
+    if not b or b["listo"]:
+        _BUSQ[sub] = {"listo": False, "hechas": 0, "ahora": "", "fallaron": [], "hallados": []}
+        asyncio.create_task(_osm_buscar(sub))
+    return _busq_resumen(_BUSQ[sub])
+
+
+@router.get(API + "/buscar")
+async def api_buscar_estado(request: Request) -> Dict[str, Any]:
+    return _busq_resumen(_BUSQ.get(session_sub_from_request(request) or ""))
+
+
+@router.post(API + "/buscar/sumar")
+async def api_buscar_sumar(request: Request, payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
+    """Pasa lo encontrado a la lista. Por defecto sólo los que tienen teléfono o Instagram; `todos` suma también el resto."""
+    sub = session_sub_from_request(request) or ""
+    set_current_sub(sub or None)
+    b = _BUSQ.get(sub)
+    if not b or not b["hallados"]:
+        raise HTTPException(400, "No hay nada encontrado para sumar. Hacé la búsqueda primero.")
+    elegidos = [x for x in b["hallados"] if payload.get("todos") or x["tel"] or x["ig"]]
+    async with _LOCK:
+        d = await _todo(); L = d["lista"]
+        tels, igs = {x["tel"] for x in L if x.get("tel")}, {x["ig"].lower() for x in L if x.get("ig")}
+        nombres = {(x["nombre"].lower(), x.get("ciudad", "").lower()) for x in L}
+        sumados = repetidos = 0
+        for n in elegidos:
+            p = _limpio(n)
+            if (p["tel"] and p["tel"] in tels) or (p["ig"] and p["ig"].lower() in igs) or (p["nombre"].lower(), p["ciudad"].lower()) in nombres:
+                repetidos += 1; continue
+            if len(L) >= MAX:
+                break
+            L.append(p); sumados += 1
+            if p["tel"]: tels.add(p["tel"])
+            if p["ig"]: igs.add(p["ig"].lower())
+            nombres.add((p["nombre"].lower(), p["ciudad"].lower()))
+        await kv.set(_k(), d)
+    return {"ok": True, "sumados": sumados, "repetidos": repetidos, "sin_nombre": 0, "lista": L}
+
+
 @router.post(API + "/{pid}")
 async def api_editar(pid: str, request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     set_current_sub(session_sub_from_request(request))
@@ -225,6 +352,10 @@ label{display:block;font-size:12.5px;color:var(--ink-soft);margin:8px 0 3px}
     <p class="hint">Un contacto por renglón: nombre, ciudad, provincia, teléfono, instagram (separados por coma, punto y coma o tab; el orden del teléfono y del @ no importa). Los repetidos no se cargan dos veces.</p>
     <textarea id="lote" rows="6" placeholder="Lencería Ana, Córdoba, Córdoba, 351 555-1234, @lenceria.ana&#10;Íntima Sur; Bariloche; Río Negro; 2944 15 551234"></textarea>
     <p><button id="cargar">Cargar la lista</button></p></details></div>
+<div class="card"><h2>🔎 Buscar locales en el mapa</h2>
+  <p class="hint">Busca locales de lencería y corsetería de las 24 provincias en el mapa abierto (OpenStreetMap). Tarda un par de minutos. Primero te muestra cuántos encontró; no suma nada hasta que vos lo digas.</p>
+  <div class="fila"><button class="go" id="bBuscar">Buscar en toda la Argentina</button><span class="hint" id="bEst"></span></div>
+  <div id="bRes" style="margin-top:8px"></div></div>
 <div class="card"><div class="fila" style="justify-content:space-between"><h2 id="tit">Contactos</h2>
     <span class="fila"><input id="q" placeholder="Buscar…" style="width:160px"><select id="fE" style="width:auto"><option value="">Todos</option><option value="nuevo">Sin escribir</option><option value="escrito">Ya les escribí</option><option value="respondio">Respondieron</option><option value="interesado">Interesados</option><option value="cliente">Clientes</option><option value="no">No les interesa</option></select><select id="fP" style="width:auto"><option value="">Todas las provincias</option></select></span></div>
   <div id="lista"><p class="hint">Cargando…</p></div></div>
@@ -270,6 +401,23 @@ $("#mas").onclick = async () => { if(!$("#nNom").value.trim()) return $("#est").
   try{ const r = await post("/agregar", {nombre: $("#nNom").value, ciudad: $("#nCiu").value, provincia: $("#nPro").value, tel: $("#nTel").value, ig: $("#nIg").value, tipo: $("#nTipo").value});
     D.lista = r.lista; aviso(r); ["nNom", "nCiu", "nTel", "nIg"].forEach(i => $("#" + i).value = ""); $("#nNom").focus(); pintar(); }catch(e){ $("#est").innerHTML = `<span class="mal">${esc(e.message)}</span>`; } };
 $("#cargar").onclick = async () => { try{ const r = await post("/agregar", {texto: $("#lote").value, tipo: $("#nTipo").value}); D.lista = r.lista; aviso(r); if(r.sumados) $("#lote").value = ""; pintar(); }catch(e){ $("#est").innerHTML = `<span class="mal">${esc(e.message)}</span>`; } };
+let tB = null;
+function verBusq(b){ if(!b.hay) return;
+  $("#bBuscar").disabled = !b.listo;
+  $("#bEst").textContent = b.listo ? "" : `Buscando… ${b.hechas} de ${b.total_prov} provincias${b.ahora ? " (" + b.ahora + ")" : ""} · ${b.hallados} encontrados`;
+  if(!b.listo){ $("#bRes").innerHTML = ""; return; }
+  clearInterval(tB); tB = null;
+  const sin = b.hallados - b.con_tel - b.con_ig;
+  const provs = Object.entries(b.por_provincia).sort((a, c) => c[1] - a[1]).map(x => esc(x[0]) + " " + x[1]).join(" · ");
+  $("#bRes").innerHTML = (b.hallados ? `<p><b>${b.hallados} locales encontrados</b>: ${b.con_tel} con teléfono, ${b.con_ig} sólo con Instagram, ${sin} sin ningún contacto.</p><p class="hint">${provs}</p>
+    <div class="fila"><button class="go" id="bSumar">Sumar los ${b.con_tel + b.con_ig} con contacto</button>${sin ? `<button id="bSumarT">Sumar también los ${sin} sin contacto</button>` : ""}</div>`
+    : `<p class="mal">No encontró ninguno.${b.ultimo_error ? " " + esc(b.ultimo_error) : ""}</p>`)
+    + (b.fallaron.length ? `<p class="hint mal">Sin respuesta del mapa para: ${esc(b.fallaron.join(", "))}. Podés volver a buscar más tarde.</p>` : "");
+  const sumar = todos => async () => { try{ const r = await post("/buscar/sumar", {todos}); D.lista = r.lista; pintar(); $("#bRes").insertAdjacentHTML("beforeend", `<p class="bien">✓ ${r.sumados} sumados a la lista${r.repetidos ? " · " + r.repetidos + " ya estaban" : ""}</p>`); }catch(e){ alert(e.message); } };
+  if($("#bSumar")) $("#bSumar").onclick = sumar(false); if($("#bSumarT")) $("#bSumarT").onclick = sumar(true); }
+const seguirBusq = () => { if(!tB) tB = setInterval(async () => { try{ verBusq(await api("/buscar")); }catch(_){} }, 3000); };
+$("#bBuscar").onclick = async () => { try{ verBusq(await post("/buscar")); seguirBusq(); }catch(e){ $("#bEst").innerHTML = `<span class="mal">${esc(e.message)}</span>`; } };
+api("/buscar").then(b => { verBusq(b); if(b.hay && !b.listo) seguirBusq(); }).catch(() => {});
 (async () => { try{ D = await api(""); if(!D.catalogo && D.sugerido){ D.catalogo = D.sugerido; if(!D.precios) D.precios = D.sugerido + "/precios"; post("/config", {catalogo: D.catalogo, precios: D.precios}).catch(() => {}); }
     $("#msg").value = D.mensaje; $("#cat").value = abs(D.catalogo); $("#pre").value = abs(D.precios); pintar(); }catch(e){ $("#lista").innerHTML = `<p class="mal">${esc(e.message)}</p>`; } })();
 </script></body></html>"""
