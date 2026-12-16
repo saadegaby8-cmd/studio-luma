@@ -30,7 +30,7 @@ from fastapi.responses import HTMLResponse, Response
 from imagenes_ia import _compress_ref, _pfx, kv, session_sub_from_request, set_current_sub
 
 router = APIRouter()
-VERSION = "1.13.0"
+VERSION = "1.13.1"
 FORMATOS = ("4:5", "9:16")       # el de las hojas; 4:5 (como las fotos) es el de siempre
 ESTILOS = ("figuritas", "editorial", "trio", "plena")      # cómo se arma la página izquierda de cada producto
 PREF = "/catalogo"
@@ -627,7 +627,7 @@ async def pagina_pedido(id: str = "") -> HTMLResponse:
     if not _ID.fullmatch(id or ""):
         raise HTTPException(404, "No encuentro ese catálogo.")
     return HTMLResponse(PEDIDO.replace("%%DATA%%", f"{API}/{id}").replace("%%IMG%%", f"{API}/{id}/img/").replace("%%CAT%%", f"{PREF}/ver?id={id}")
-                        .replace("%%TITULO%%", "Nota de pedido").replace("%%VOLVER%%", f"{PREF}?id={id}").replace("%%PROPIA%%", "1"))
+                        .replace("%%TITULO%%", "Nota de pedido").replace("%%VOLVER%%", f"{PREF}?id={id}").replace("%%PROPIA%%", f"{API}/{id}"))
 
 
 @router.get(PREF + "/ver", response_class=HTMLResponse)
@@ -795,7 +795,7 @@ PEDIDO = r"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta na
 #barra select option{color:#1c1917} #barra button.ok{background:#e9c58b;color:#1c1917} #barra button.wa{background:#25d366;color:#06250f} #est{font-size:12.5px;color:#b9e0b9}
 #hoja{background:var(--papel);max-width:860px;margin:18px auto 40px;padding:50px 48px 40px;box-shadow:0 14px 40px rgba(0,0,0,.4)}
 .cab{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;border-bottom:1px solid var(--tinta);padding-bottom:18px}
-.logo{max-width:170px;max-height:120px;mix-blend-mode:multiply;display:block} .marca{font-weight:300;font-size:28px;letter-spacing:.3em;text-transform:uppercase}
+.logo{max-width:210px;max-height:150px;mix-blend-mode:multiply;display:block} .marca{font-weight:300;font-size:28px;letter-spacing:.3em;text-transform:uppercase}
 .doc{text-align:right} .doc h1{margin:0 0 8px;font:500 15px var(--sans);letter-spacing:.3em;text-transform:uppercase}
 .dato{display:flex;gap:8px;align-items:center;justify-content:flex-end;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--suave);margin-top:5px}
 .ed{font:inherit;color:var(--tinta);background:var(--caja);border:1px dashed rgba(28,25,23,.35);border-radius:6px;padding:4px 8px;letter-spacing:normal;text-transform:none}
@@ -827,7 +827,7 @@ tr.lin{break-after:avoid;page-break-after:avoid}
   <button id="pdf" class="ok">⬇ PDF</button><button id="wa" class="wa">WhatsApp ▸</button><button id="link" style="display:none">🔗 Link para el cliente</button><button id="vaciar">Vaciar</button><span id="est"></span></div>
 <div id="hoja"><div id="msg">Abriendo…</div></div>
 <script>
-const IMG = "%%IMG%%", DATA = "%%DATA%%", CAT = "%%CAT%%", VOLVER = "%%VOLVER%%", PROPIA = !!"%%PROPIA%%";
+const IMG = "%%IMG%%", DATA = "%%DATA%%", CAT = "%%CAT%%", VOLVER = "%%VOLVER%%", APIC = "%%PROPIA%%", PROPIA = !!APIC;
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const $ = q => document.querySelector(q); let C = null, P = {}, CLAVE = "";
 const LINEAS = {"6": "Línea 600 · Seamless", "7": "Línea 700 · Morley", "8": "Línea 800 · Modeladora", "9": "Línea 900 · Segunda piel", "conj": "Conjuntos", "otros": "Otros artículos"};
@@ -860,7 +860,8 @@ function pintar(){
       <td class="c"><input class="ed cant no-imp" data-c="${i}" type="number" min="0" step="1" inputmode="numeric" value="${esc((P.cant || {})[i] || "")}" placeholder="0" aria-label="Cantidad de ${esc(t)}"><span class="imp cant"></span></td>
       <td class="n pu pu0">${PROPIA ? `<input class="ed no-imp" data-pu="${i}" value="${esc((P.pu || {})[i] != null && (P.pu || {})[i] !== "" ? (P.pu || {})[i] : (pu ? plata(pu) : ""))}" style="width:104px;text-align:right" aria-label="Precio unitario"><span class="imp" data-pui="${i}">${pu ? plata(pu) : "—"}</span>` : (pu ? plata(pu) : "—")}</td>
       <td class="n st">—</td></tr>`; };
-  $("#hoja").innerHTML = `<div class="cab"><div>${L.logo ? `<img class="logo" src="${IMG}${L.logo}.jpg" alt="${esc(marca)}">` : `<div class="marca">${esc(marca)}</div>`}</div>
+  $("#hoja").innerHTML = `<div class="cab"><div>${L.logo ? `<img class="logo" src="${IMG}${L.logo}.jpg" alt="${esc(marca)}">` : `<div class="marca">${esc(marca)}</div>`}
+        ${PROPIA ? `<div class="no-imp" style="margin-top:8px"><button id="logoB" class="ed" style="cursor:pointer;font-size:12px">🖼 ${L.logo ? "Cambiar el logo" : "Subir el logo"}</button>${L.logo ? ` <button id="logoX" class="ed" style="cursor:pointer;font-size:12px;background:none">Quitar</button>` : ""}<input type="file" id="logoF" accept="image/*" style="display:none"></div>` : ""}</div>
       <div class="doc"><h1 id="docT">${esc(P.tipo)}</h1>
         <div class="dato">N° <input class="ed" data-p="nro" value="${esc(P.nro || "")}" placeholder="0001" style="width:90px;text-align:right"></div>
         <div class="dato">Fecha <input class="ed no-imp" data-p="fecha" type="date" value="${esc(P.fecha)}"><span class="imp" id="fImp" style="color:var(--tinta)">${fechaLinda(P.fecha)}</span></div></div></div>
@@ -882,6 +883,15 @@ function pintar(){
   document.querySelectorAll("[data-pu]").forEach(x => x.oninput = () => { P.pu = P.pu || {}; P.pu[x.dataset.pu] = x.value; const i = +x.dataset.pu, v = precioDe(C.productos[i], i); document.querySelector(`[data-pui="${i}"]`).textContent = v ? plata(v) : "—"; guardar(); totales(); });
   document.querySelectorAll("[data-p]").forEach(x => x.oninput = () => { P[x.dataset.p] = x.value; if(x.dataset.p === "obs") $("#obsImp").textContent = x.value; if(x.dataset.p === "fecha") $("#fImp").textContent = fechaLinda(x.value); guardar(); totales(); });
   totales();
+  if(!PROPIA) return;
+  const mandar = async (u, b) => { const r = await fetch(APIC + u, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)}); const j = await r.json().catch(() => ({})); if(!r.ok) throw new Error(j.detail || "No se pudo guardar."); return j; };
+  const av = (t, mal) => { $("#est").textContent = t; $("#est").style.color = mal ? "#f08080" : "#b9e0b9"; };
+  $("#logoB").onclick = () => $("#logoF").click();
+  $("#logoF").onchange = async () => { const f = $("#logoF").files[0]; if(!f) return; av("Subiendo el logo…");
+    try{ const img = await new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => mal(new Error("No pude leer esa imagen.")); r.readAsDataURL(f); });
+      const r = await mandar("/img", {img, logo: true}); C.lista = C.lista || {}; C.lista.logo = r.iid; await mandar("", {lista: C.lista}); av("✓ logo guardado"); pintar(); }
+    catch(e){ av(e.message, true); } };
+  if($("#logoX")) $("#logoX").onclick = async () => { C.lista.logo = ""; try{ await mandar("", {lista: C.lista}); av("✓ guardado"); }catch(e){ av(e.message, true); } pintar(); };
 }
 function textoWA(){ const t = cuentas(), r = [`*${P.tipo}${P.nro ? " N° " + P.nro : ""}* · ${fechaLinda(P.fecha)}`];
   if(P.cliente) r.push("Cliente: " + P.cliente + (P.cuit ? " · " + P.cuit : "")); if(P.dir) r.push(P.dir); if(P.tel) r.push("Tel: " + P.tel); r.push("");
