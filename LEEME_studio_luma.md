@@ -4157,3 +4157,8 @@ cantidades (y talles/colores por renglón) y calcula subtotales, unidades, descu
 - "PDF" imprime sólo los renglones con cantidad; "WhatsApp" arma el pedido en texto.
 - No guarda nada en el servidor: el borrador queda en el navegador de quien lo llena. Con el link público, el
   cliente arma su pedido y lo manda.
+
+## Catálogo v1.13.1 — Logo en la nota de pedido
+
+La nota de pedido muestra el logo (el mismo de la lista de precios) y, con sesión, tiene su botón para subirlo,
+cambiarlo o quitarlo ahí mismo. Vale también para el link público y el PDF.
