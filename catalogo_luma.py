@@ -30,7 +30,7 @@ from fastapi.responses import HTMLResponse, Response
 from imagenes_ia import _compress_ref, _pfx, kv, session_sub_from_request, set_current_sub
 
 router = APIRouter()
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 FORMATOS = ("4:5", "9:16")       # el de las hojas; 4:5 (como las fotos) es el de siempre
 ESTILOS = ("figuritas", "editorial", "trio", "plena")      # cómo se arma la página izquierda de cada producto
 PREF = "/catalogo"
@@ -580,6 +580,13 @@ async def pub_precios(token: str) -> HTMLResponse:
                         .replace("%%TITULO%%", _html("Lista de precios · " + (c.get("nombre") or ""))).replace("%%VOLVER%%", ""))
 
 
+@router.get(PUB + "/{token}/pedido", response_class=HTMLResponse)
+async def pub_pedido(token: str) -> HTMLResponse:
+    c = await _de_token(token)
+    return HTMLResponse(PEDIDO.replace("%%DATA%%", f"{PUB}/{token}/data").replace("%%IMG%%", f"{PUB}/{token}/img/").replace("%%CAT%%", f"{PUB}/{token}")
+                        .replace("%%TITULO%%", _html("Nota de pedido · " + (c.get("nombre") or ""))).replace("%%VOLVER%%", "").replace("%%PROPIA%%", ""))
+
+
 @router.get(PUB + "/{token}/data")
 async def pub_data(token: str) -> Dict[str, Any]:
     return {"catalogo": _publico(await _de_token(token))}
@@ -613,6 +620,14 @@ async def pagina_precios(id: str = "") -> HTMLResponse:
         raise HTTPException(404, "No encuentro ese catálogo.")
     return HTMLResponse(PRECIOS.replace("%%DATA%%", f"{API}/{id}").replace("%%API%%", f"{API}/{id}").replace("%%IMG%%", f"{API}/{id}/img/").replace("%%CAT%%", f"{PREF}/ver?id={id}")
                         .replace("%%TITULO%%", "Lista de precios").replace("%%VOLVER%%", f"{PREF}?id={id}"))
+
+
+@router.get(PREF + "/pedido", response_class=HTMLResponse)
+async def pagina_pedido(id: str = "") -> HTMLResponse:
+    if not _ID.fullmatch(id or ""):
+        raise HTTPException(404, "No encuentro ese catálogo.")
+    return HTMLResponse(PEDIDO.replace("%%DATA%%", f"{API}/{id}").replace("%%IMG%%", f"{API}/{id}/img/").replace("%%CAT%%", f"{PREF}/ver?id={id}")
+                        .replace("%%TITULO%%", "Nota de pedido").replace("%%VOLVER%%", f"{PREF}?id={id}").replace("%%PROPIA%%", "1"))
 
 
 @router.get(PREF + "/ver", response_class=HTMLResponse)
@@ -678,7 +693,7 @@ tr.lin{break-after:avoid;page-break-after:avoid} th{white-space:nowrap}
 tbody.grupo{break-inside:avoid;page-break-inside:avoid} tfoot td{border:0;padding:0;height:0}
 tr.lin:first-child td{padding-top:30px} tbody.grupo:first-of-type tr.lin td{padding-top:26px}
 </style></head><body>
-<div id="barra" style="display:none"><a id="volver" style="display:none">◀ Editar</a><a id="alcat">📖 Ver el catálogo</a><button id="pdf" class="ok">⬇ PDF</button><button id="link" style="display:none">🔗 Copiar link</button><span id="est"></span></div>
+<div id="barra" style="display:none"><a id="volver" style="display:none">◀ Editar</a><a id="alcat">📖 Ver el catálogo</a><a id="alped">🧾 Nota de pedido</a><button id="pdf" class="ok">⬇ PDF</button><button id="link" style="display:none">🔗 Copiar link</button><span id="est"></span></div>
 <div id="hoja"><div id="msg">Abriendo la lista…</div></div>
 <script>
 const IMG = "%%IMG%%", DATA = "%%DATA%%", API = "%%API%%", CAT = "%%CAT%%", VOLVER = "%%VOLVER%%", ED = !!API;
@@ -759,12 +774,134 @@ function pintar(){
 }
 $("#pdf").onclick = () => window.print();
 (async () => { try{ const r = await fetch(DATA), j = await r.json(); if(!r.ok) throw new Error(j.detail || "No se pudo abrir.");
-    C = j.catalogo; C.portada = C.portada || {}; C.productos = C.productos || []; C._previos = Array.isArray(C.precios_previos) && C.precios_previos.length > 0; $("#barra").style.display = "flex"; $("#alcat").href = CAT;
+    C = j.catalogo; C.portada = C.portada || {}; C.productos = C.productos || []; C._previos = Array.isArray(C.precios_previos) && C.precios_previos.length > 0; $("#barra").style.display = "flex"; $("#alcat").href = CAT; $("#alped").href = location.pathname.replace(/precios$/, "pedido") + location.search;
     if(VOLVER){ $("#volver").style.display = ""; $("#volver").href = VOLVER; }
     if(ED && C.token){ const u = location.origin + "/c/" + C.token + "/precios"; $("#link").style.display = ""; $("#link").onclick = async () => { try{ await navigator.clipboard.writeText(u); est("✓ link copiado"); }catch(e){ prompt("Copiá el link:", u); } }; }
     pintar(); }catch(e){ $("#msg").textContent = e.message; } })();
 </script></body></html>"""
 
+
+# 🧾 NOTA DE PEDIDO / REMITO: los productos del catálogo con su precio; se cargan las cantidades y saca los totales.
+# No guarda nada en el servidor: el borrador queda en el navegador de quien lo llena. Sirve con sesión (la arma ella)
+# y con el link público (la llena el cliente y la manda por WhatsApp o en PDF). Sólo se imprimen los renglones con cantidad.
+PEDIDO = r"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>%%TITULO%%</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,500&display=swap" rel="stylesheet">
+<style>
+:root{--caja:rgba(233,197,139,.24);--papel:#F6F1E9;--tinta:#1c1917;--suave:#8a7f74;--raya:rgba(28,25,23,.16);--serif:"Cormorant Garamond",Georgia,serif;--sans:Montserrat,system-ui,sans-serif}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact} html,body{margin:0;background:#211d1b;color:var(--tinta);font-family:var(--sans);font-size:14px}
+#barra{position:sticky;top:0;z-index:5;background:#1c1917;color:#fff;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;padding:9px 10px}
+#barra a,#barra button,#barra select{background:rgba(255,255,255,.13);color:#fff;border:0;border-radius:99px;padding:8px 14px;font:500 13px var(--sans);cursor:pointer;text-decoration:none;white-space:nowrap}
+#barra select option{color:#1c1917} #barra button.ok{background:#e9c58b;color:#1c1917} #barra button.wa{background:#25d366;color:#06250f} #est{font-size:12.5px;color:#b9e0b9}
+#hoja{background:var(--papel);max-width:860px;margin:18px auto 40px;padding:50px 48px 40px;box-shadow:0 14px 40px rgba(0,0,0,.4)}
+.cab{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;border-bottom:1px solid var(--tinta);padding-bottom:18px}
+.logo{max-width:170px;max-height:120px;mix-blend-mode:multiply;display:block} .marca{font-weight:300;font-size:28px;letter-spacing:.3em;text-transform:uppercase}
+.doc{text-align:right} .doc h1{margin:0 0 8px;font:500 15px var(--sans);letter-spacing:.3em;text-transform:uppercase}
+.dato{display:flex;gap:8px;align-items:center;justify-content:flex-end;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--suave);margin-top:5px}
+.ed{font:inherit;color:var(--tinta);background:var(--caja);border:1px dashed rgba(28,25,23,.35);border-radius:6px;padding:4px 8px;letter-spacing:normal;text-transform:none}
+.cli{display:grid;grid-template-columns:1.4fr 1fr;gap:8px 18px;margin:18px 0 6px} .cli label{display:block;font-size:9.5px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;color:var(--suave);margin-bottom:3px} .cli .ed{width:100%;font-size:14px}
+table{width:100%;border-collapse:collapse;margin-top:10px}
+th{font-size:9.5px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--suave);text-align:left;padding:14px 8px 8px 0;border-bottom:1px solid var(--tinta);white-space:nowrap}
+td{padding:9px 8px 9px 0;border-bottom:1px solid var(--raya);vertical-align:middle} tr{break-inside:avoid;page-break-inside:avoid}
+th.n,td.n{text-align:right;padding-right:0;white-space:nowrap} th.c,td.c{text-align:center}
+tr.lin td{padding:22px 0 6px;border-bottom:0} .lt{display:block;background:var(--caja);border-radius:6px;padding:5px 10px;font-weight:500;font-size:12px;letter-spacing:.28em;text-transform:uppercase}
+tr.lin{break-after:avoid;page-break-after:avoid}
+.art{font-size:11px;font-weight:600;letter-spacing:.14em;white-space:nowrap} .nom{font-family:var(--serif);font-weight:500;font-size:18px;line-height:1.1}
+.sub2{font-size:10.5px;color:var(--suave);margin-top:2px} .det{width:100%;font-size:12px;margin-top:5px}
+.cant{width:66px;text-align:center;font-size:15px;font-weight:600} .pu{font-family:var(--serif);font-size:18px} .st{font-family:var(--serif);font-weight:600;font-size:19px}
+.tot{margin:20px 0 0 auto;width:330px;max-width:100%} .tot div{display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:13px}
+.tot .gr{border-top:1px solid var(--tinta);margin-top:6px;padding-top:10px;font:600 24px var(--serif)} .tot .gr span:first-child{font:600 11px var(--sans);letter-spacing:.26em;text-transform:uppercase}
+.obs{margin-top:22px} .obs textarea{width:100%;min-height:60px;resize:vertical;font-size:13px;line-height:1.5} .obs label{display:block;font-size:9.5px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;color:var(--suave);margin-bottom:4px}
+.firmas{display:none;justify-content:space-between;gap:40px;margin-top:26mm} .firmas div{flex:1;border-top:1px solid var(--tinta);padding-top:6px;text-align:center;font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--suave)}
+.pie{margin-top:22px;text-align:center;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:#4a433d}
+.ayuda{text-align:center;font-size:12px;color:var(--suave);margin:16px 0 0} .imp{display:none} #msg{color:#8a7f74;text-align:center;padding:40px}
+@media(max-width:640px){#hoja{margin:0;padding:26px 14px;box-shadow:none}.cab{flex-direction:column}.doc{text-align:left}.dato{justify-content:flex-start}.cli{grid-template-columns:1fr}
+  th.pu0,td.pu0{display:none}.cant{width:54px}.nom{font-size:16px}.st{font-size:16px}}
+@page{size:A4;margin:12mm 0}
+@media print{html,body,#hoja{background:#fff}#barra,.ayuda,.no-imp{display:none!important}#hoja{margin:0;max-width:none;box-shadow:none;padding:4mm 14mm 0}
+  .ed{background:none;border:0;padding:0} .ed:placeholder-shown{visibility:hidden} tr.vacio,tbody.vacio{display:none} .imp{display:block} .det.ed:placeholder-shown,.obs:has(textarea:placeholder-shown){display:none}
+  textarea{display:none!important} .cant{width:auto} .firmas.si{display:flex} th.pu0,td.pu0{display:table-cell}}
+</style></head><body>
+<div id="barra" style="display:none"><a id="volver" style="display:none">◀ Editar</a><a id="alcat">📖 Catálogo</a>
+  <select id="tipo" aria-label="Tipo de documento"><option value="Nota de pedido">Nota de pedido</option><option value="Remito">Remito</option><option value="Presupuesto">Presupuesto</option></select>
+  <button id="pdf" class="ok">⬇ PDF</button><button id="wa" class="wa">WhatsApp ▸</button><button id="link" style="display:none">🔗 Link para el cliente</button><button id="vaciar">Vaciar</button><span id="est"></span></div>
+<div id="hoja"><div id="msg">Abriendo…</div></div>
+<script>
+const IMG = "%%IMG%%", DATA = "%%DATA%%", CAT = "%%CAT%%", VOLVER = "%%VOLVER%%", PROPIA = !!"%%PROPIA%%";
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $ = q => document.querySelector(q); let C = null, P = {}, CLAVE = "";
+const LINEAS = {"6": "Línea 600 · Seamless", "7": "Línea 700 · Morley", "8": "Línea 800 · Modeladora", "9": "Línea 900 · Segunda piel", "conj": "Conjuntos", "otros": "Otros artículos"};
+const lineaDe = p => { if(/\bconjuntos?\b/i.test(p.nombre || "")) return "conj"; const m = /\d+/.exec(p.articulo || ""), n = m ? +m[0] : 0; return n >= 100 ? String(Math.floor(n / 100)) : "otros"; };
+const ordenDe = k => k === "conj" ? 1e6 : k === "otros" ? 1e7 : +k;
+// "$26,520.00" · "$19.800" · "19800,50" → número. Un solo separador con 3 cifras detrás es de miles.
+function num(txt){ const m = /[\d.,]+/.exec(String(txt || "")); if(!m) return 0; let n = m[0].replace(/[.,]+$/, ""); const uc = n.lastIndexOf(","), up = n.lastIndexOf("."); let dec = "";
+  if(uc >= 0 && up >= 0) dec = uc > up ? "," : "."; else { const sep = uc >= 0 ? "," : up >= 0 ? "." : ""; if(sep && (n.length - 1 - n.lastIndexOf(sep) !== 3)) dec = sep; }
+  const mil = dec === "," ? "." : dec === "." ? "," : (uc >= 0 ? "," : "."); n = n.split(mil).join(""); if(dec) n = n.replace(dec, "."); const v = parseFloat(n); return isFinite(v) ? v : 0; }
+const plata = v => "$ " + v.toLocaleString("es-AR", {minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2});
+const hoy = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const fechaLinda = f => f ? f.split("-").reverse().join("/") : "";
+const guardar = () => { try{ localStorage.setItem(CLAVE, JSON.stringify(P)); }catch(_){} };
+const precioDe = (p, i) => { const k = (P.pu || {})[i]; return k != null && k !== "" ? num(k) : num(p.precio) * (1 + (+((C.lista || {}).ajuste || 0)) / 100); };
+function cuentas(){ let un = 0, sub = 0; C.productos.forEach((p, i) => { const c = +((P.cant || {})[i] || 0); if(c > 0){ un += c; sub += c * precioDe(p, i); } });
+  const d = Math.min(100, Math.max(0, parseFloat(P.desc) || 0)); return {un, sub, d, desc: sub * d / 100, total: sub * (1 - d / 100)}; }
+function totales(){ const t = cuentas();
+  C.productos.forEach((p, i) => { const c = +((P.cant || {})[i] || 0), tr = document.querySelector(`tr[data-i="${i}"]`); if(!tr) return; tr.classList.toggle("vacio", !(c > 0)); tr.querySelector(".st").textContent = c > 0 ? plata(c * precioDe(p, i)) : "—"; tr.querySelector(".imp").textContent = c > 0 ? c : ""; });
+  document.querySelectorAll("tbody.grupo").forEach(g => g.classList.toggle("vacio", !g.querySelector("tr[data-i]:not(.vacio)")));
+  $("#tUn").textContent = t.un; $("#tSub").textContent = plata(t.sub); $("#tDesc").textContent = t.d ? "− " + plata(t.desc) : "—"; $("#tTot").textContent = plata(t.total); $("#fDesc").style.display = t.d ? "" : "none"; $("#dImp").textContent = t.d ? " (" + t.d + "%)" : ""; }
+function pintar(){
+  const L = C.lista || {}, marca = L.titulo || C.portada.titulo || C.nombre || "", ps = C.productos.map((p, i) => ({p, i})).filter(x => x.p.nombre || x.p.articulo);
+  const grupos = {}; ps.forEach(x => (grupos[lineaDe(x.p)] = grupos[lineaDe(x.p)] || []).push(x));
+  const claves = Object.keys(grupos).sort((a, b) => ordenDe(a) - ordenDe(b)), conTit = !(claves.length === 1 && claves[0] === "otros");
+  const tit = k => (L.titulos || {})[k] || LINEAS[k] || `Línea ${k}00`;
+  const fila = ({p, i}) => { const nom = String(p.nombre || "").trim(), ic = nom.indexOf(","), t = ic > 3 ? nom.slice(0, ic).trim() : nom;
+    const tal = String(p.talles || "").split(/[,·\/|;]+|\s{2,}/).map(x => x.trim()).filter(Boolean).join(" · "), pu = precioDe(p, i);
+    return `<tr data-i="${i}"><td class="art">${esc(p.articulo || "")}</td><td><div class="nom">${esc(t)}</div><div class="sub2 no-imp">${esc([tal, p.colores].filter(Boolean).join(" — "))}</div>
+        <input class="ed det" data-det="${i}" value="${esc((P.det || {})[i] || "")}" placeholder="Talles y colores (ej: 3 M negro, 3 L nude)"></td>
+      <td class="c"><input class="ed cant no-imp" data-c="${i}" type="number" min="0" step="1" inputmode="numeric" value="${esc((P.cant || {})[i] || "")}" placeholder="0" aria-label="Cantidad de ${esc(t)}"><span class="imp cant"></span></td>
+      <td class="n pu pu0">${PROPIA ? `<input class="ed no-imp" data-pu="${i}" value="${esc((P.pu || {})[i] != null && (P.pu || {})[i] !== "" ? (P.pu || {})[i] : (pu ? plata(pu) : ""))}" style="width:104px;text-align:right" aria-label="Precio unitario"><span class="imp" data-pui="${i}">${pu ? plata(pu) : "—"}</span>` : (pu ? plata(pu) : "—")}</td>
+      <td class="n st">—</td></tr>`; };
+  $("#hoja").innerHTML = `<div class="cab"><div>${L.logo ? `<img class="logo" src="${IMG}${L.logo}.jpg" alt="${esc(marca)}">` : `<div class="marca">${esc(marca)}</div>`}</div>
+      <div class="doc"><h1 id="docT">${esc(P.tipo)}</h1>
+        <div class="dato">N° <input class="ed" data-p="nro" value="${esc(P.nro || "")}" placeholder="0001" style="width:90px;text-align:right"></div>
+        <div class="dato">Fecha <input class="ed no-imp" data-p="fecha" type="date" value="${esc(P.fecha)}"><span class="imp" id="fImp" style="color:var(--tinta)">${fechaLinda(P.fecha)}</span></div></div></div>
+    <div class="cli"><div><label>Cliente</label><input class="ed" data-p="cliente" value="${esc(P.cliente || "")}" placeholder="Nombre o razón social"></div><div><label>CUIT / DNI</label><input class="ed" data-p="cuit" value="${esc(P.cuit || "")}" placeholder=" "></div>
+      <div><label>Dirección y localidad</label><input class="ed" data-p="dir" value="${esc(P.dir || "")}" placeholder=" "></div><div><label>Teléfono</label><input class="ed" data-p="tel" value="${esc(P.tel || "")}" placeholder=" "></div>
+      <div><label>Envío / transporte</label><input class="ed" data-p="envio" value="${esc(P.envio || "")}" placeholder=" "></div><div><label>Forma de pago</label><input class="ed" data-p="pago" value="${esc(P.pago || "")}" placeholder=" "></div></div>
+    ${ps.length ? `<table><thead><tr><th>Art.</th><th>Producto</th><th class="c">Cant.</th><th class="n pu0">Precio u.</th><th class="n">Subtotal</th></tr></thead>
+      ${claves.map(k => `<tbody class="grupo">${conTit ? `<tr class="lin"><td colspan="5"><span class="lt">${esc(tit(k))}</span></td></tr>` : ""}${grupos[k].map(fila).join("")}</tbody>`).join("")}</table>` : `<p style="text-align:center;color:var(--suave)">Este catálogo todavía no tiene productos.</p>`}
+    <div class="tot"><div><span>Unidades</span><b id="tUn">0</b></div><div><span>Subtotal</span><span id="tSub"></span></div>
+      <div class="no-imp"><span>Descuento %</span><input class="ed" data-p="desc" type="number" min="0" max="100" step="0.5" value="${esc(P.desc || "")}" placeholder="0" style="width:80px;text-align:right"></div>
+      <div id="fDesc"><span>Descuento<span id="dImp"></span></span><span id="tDesc"></span></div><div class="gr"><span>Total</span><span id="tTot"></span></div></div>
+    <div class="obs"><label>Observaciones</label><textarea class="ed" data-p="obs" placeholder="+ tocá acá para escribir (opcional)">${esc(P.obs || "")}</textarea><div class="imp" id="obsImp" style="white-space:pre-wrap;font-size:13px">${esc(P.obs || "")}</div></div>
+    <div class="firmas ${P.tipo === "Remito" ? "si" : ""}"><div>Entregó</div><div>Recibí conforme · firma y aclaración</div></div>
+    ${C.contacto ? `<div class="pie">${esc(C.contacto)}</div>` : ""}
+    <p class="ayuda">Cargá las cantidades: los totales se calculan solos. En el PDF salen sólo los artículos con cantidad. Lo que escribís queda guardado en este dispositivo.</p>`;
+  document.querySelectorAll("[data-c]").forEach(x => x.oninput = () => { P.cant = P.cant || {}; const v = Math.max(0, Math.floor(+x.value || 0)); if(v) P.cant[x.dataset.c] = v; else delete P.cant[x.dataset.c]; guardar(); totales(); });
+  document.querySelectorAll("[data-c]").forEach(x => x.onkeydown = e => { if(e.key === "Enter"){ const t = [...document.querySelectorAll("[data-c]")], n = t[t.indexOf(x) + 1]; if(n){ n.focus(); n.select(); } } });
+  document.querySelectorAll("[data-det]").forEach(x => x.oninput = () => { P.det = P.det || {}; P.det[x.dataset.det] = x.value; guardar(); });
+  document.querySelectorAll("[data-pu]").forEach(x => x.oninput = () => { P.pu = P.pu || {}; P.pu[x.dataset.pu] = x.value; const i = +x.dataset.pu, v = precioDe(C.productos[i], i); document.querySelector(`[data-pui="${i}"]`).textContent = v ? plata(v) : "—"; guardar(); totales(); });
+  document.querySelectorAll("[data-p]").forEach(x => x.oninput = () => { P[x.dataset.p] = x.value; if(x.dataset.p === "obs") $("#obsImp").textContent = x.value; if(x.dataset.p === "fecha") $("#fImp").textContent = fechaLinda(x.value); guardar(); totales(); });
+  totales();
+}
+function textoWA(){ const t = cuentas(), r = [`*${P.tipo}${P.nro ? " N° " + P.nro : ""}* · ${fechaLinda(P.fecha)}`];
+  if(P.cliente) r.push("Cliente: " + P.cliente + (P.cuit ? " · " + P.cuit : "")); if(P.dir) r.push(P.dir); if(P.tel) r.push("Tel: " + P.tel); r.push("");
+  C.productos.forEach((p, i) => { const c = +((P.cant || {})[i] || 0); if(!(c > 0)) return; const pu = precioDe(p, i), nom = String(p.nombre || "").split(",")[0].trim(), d = (P.det || {})[i];
+    r.push(`${c} × ${p.articulo ? "Art. " + p.articulo + " " : ""}${nom}${d ? " (" + d + ")" : ""} · ${plata(pu)} c/u = ${plata(c * pu)}`); });
+  r.push(""); r.push(`Unidades: ${t.un}`); if(t.d){ r.push(`Subtotal: ${plata(t.sub)}`); r.push(`Descuento ${t.d}%: − ${plata(t.desc)}`); } r.push(`*Total: ${plata(t.total)}*`);
+  if(P.envio) r.push("Envío: " + P.envio); if(P.pago) r.push("Pago: " + P.pago); if(P.obs) r.push("Obs.: " + P.obs); return r.join("\n"); }
+const hayAlgo = () => cuentas().un > 0;
+$("#pdf").onclick = () => { if(!hayAlgo()) return alert("Cargá al menos una cantidad."); const t = document.title; document.title = `${P.tipo}${P.nro ? " " + P.nro : ""}${P.cliente ? " - " + P.cliente : ""}`; window.print(); document.title = t; };
+$("#wa").onclick = () => { if(!hayAlgo()) return alert("Cargá al menos una cantidad."); window.open("https://wa.me/?text=" + encodeURIComponent(textoWA()), "_blank"); };
+$("#tipo").onchange = () => { P.tipo = $("#tipo").value; guardar(); pintar(); };
+$("#vaciar").onclick = () => { if(!confirm("¿Vaciar todo y empezar una nueva?")) return; P = {tipo: P.tipo, fecha: hoy()}; guardar(); pintar(); };
+(async () => { try{ const r = await fetch(DATA), j = await r.json(); if(!r.ok) throw new Error(j.detail || "No se pudo abrir.");
+    C = j.catalogo; C.portada = C.portada || {}; C.productos = C.productos || []; CLAVE = "luma_pedido_" + (C.id || C.token || location.pathname);
+    try{ P = JSON.parse(localStorage.getItem(CLAVE) || "{}") || {}; }catch(_){ P = {}; }
+    P.tipo = P.tipo || "Nota de pedido"; P.fecha = P.fecha || hoy(); $("#tipo").value = P.tipo;
+    $("#barra").style.display = "flex"; $("#alcat").href = CAT; if(VOLVER){ $("#volver").style.display = ""; $("#volver").href = VOLVER; }
+    if(PROPIA && C.token){ const u = location.origin + "/c/" + C.token + "/pedido"; $("#link").style.display = ""; $("#link").onclick = async () => { try{ await navigator.clipboard.writeText(u); $("#est").textContent = "✓ link copiado"; }catch(e){ prompt("Copiá el link:", u); } }; }
+    pintar(); }catch(e){ $("#msg").textContent = e.message; } })();
+</script></body></html>"""
 
 EDITOR = r"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Catálogo · Studio Luma</title>
@@ -821,7 +958,7 @@ function pintar(){
       <label style="display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--ink)"><input type="checkbox" id="interc" style="width:auto" ${C.intercalar !== false ? "checked" : ""}> Intercalar la foto grupal: en un producto a la derecha, en el siguiente a la izquierda</label>
       <div class="fila" style="margin-top:12px"><button class="go" id="iaTodo">🤖 Acomodar todo el catálogo con IA (todo en figuritas)</button><span class="hint" id="iaEst">Mira las fotos de cada producto y arma el collage de cada página sin tapar caras ni prendas. Pisa lo acomodado a mano.</span></div>
       <div class="fila" style="margin-top:10px"><a class="btn go" href="${PREF}/ver?id=${C.id}" target="_blank">👁 Ver y acomodar el catálogo</a>
-        <a class="btn" href="${PREF}/precios?id=${C.id}" target="_blank">💲 Lista de precios</a>
+        <a class="btn" href="${PREF}/precios?id=${C.id}" target="_blank">💲 Lista de precios</a><a class="btn" href="${PREF}/pedido?id=${C.id}" target="_blank">🧾 Nota de pedido</a>
         ${C.token ? `<button id="copiar">🔗 Copiar el link para clientas</button><button id="despub">Despublicar</button>` : `<button id="pub">🌐 Publicar (link para clientas)</button>`}
         <span class="hint" id="est"></span><span style="flex:1"></span><button id="otros">Mis catálogos</button></div>
       ${C.token ? `<div class="hint" style="margin-top:6px">Publicado: <a href="${link}" target="_blank">${esc(link)}</a> · lo abre cualquiera que tenga el link, sin iniciar sesión.</div>` : `<div class="hint" style="margin-top:6px">Sin publicar: sólo lo ves vos.</div>`}</div>
