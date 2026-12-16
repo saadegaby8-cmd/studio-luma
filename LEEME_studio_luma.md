@@ -4144,3 +4144,16 @@ provincia y trae los locales de lencería y corsetería con lo que tengan cargad
 Muestra cuántos encontró y cuántos tienen contacto; no suma nada hasta que ella toca "Sumar". No repite los que
 ya están. Lo encontrado queda en memoria (se pierde con un reinicio; la lista ya sumada no). Un teléfono que en el
 mapa figura como fijo se anota en la nota, porque puede no tener WhatsApp.
+
+## Catálogo v1.13.0 — Nota de pedido / remito con precios
+
+Pantalla nueva `/catalogo/pedido?id=` (botón "🧾 Nota de pedido" en el editor y en la lista de precios) y su link
+público `/c/{token}/pedido`. Trae los artículos del catálogo con su precio, agrupados por línea; se cargan
+cantidades (y talles/colores por renglón) y calcula subtotales, unidades, descuento % y total.
+
+- Arriba se elige el tipo: Nota de pedido, Remito (suma las firmas "Entregó / Recibí conforme") o Presupuesto.
+- Datos del cliente, N°, fecha, envío, forma de pago y observaciones. Con sesión, el precio unitario se puede
+  cambiar para ese pedido sin tocar el catálogo.
+- "PDF" imprime sólo los renglones con cantidad; "WhatsApp" arma el pedido en texto.
+- No guarda nada en el servidor: el borrador queda en el navegador de quien lo llena. Con el link público, el
+  cliente arma su pedido y lo manda.
