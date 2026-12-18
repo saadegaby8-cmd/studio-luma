@@ -30,7 +30,7 @@ from fastapi.responses import HTMLResponse, Response
 from imagenes_ia import _compress_ref, _pfx, kv, session_sub_from_request, set_current_sub
 
 router = APIRouter()
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 FORMATOS = ("4:5", "9:16")       # el de las hojas; 4:5 (como las fotos) es el de siempre
 ESTILOS = ("figuritas", "editorial", "trio", "plena")      # cómo se arma la página izquierda de cada producto
 PREF = "/catalogo"
@@ -266,7 +266,9 @@ def _numero(v: Any) -> float:
 async def _stock(cid: str) -> Dict[str, Any]:
     d = await kv.get(_k_stock(cid))
     d = d if isinstance(d, dict) else {}
-    d.setdefault("entrada", {}); d.setdefault("pedidos", []); d.setdefault("ultimo_nro", 0)
+    d.setdefault("entrada", {}); d.setdefault("pedidos", []); d.setdefault("ultimo_nro", 0); d.setdefault("bulto", {})
+    if d.get("bulto_en") not in ("doc", "un"):
+        d["bulto_en"] = "doc"
     return d
 
 
@@ -284,7 +286,8 @@ def _stock_vista(d: Dict[str, Any]) -> Dict[str, Any]:
     for pe in d["pedidos"]:
         for it in pe.get("items") or []:
             vendido[it["pid"]] = vendido.get(it["pid"], 0) + int(it.get("cant") or 0)
-    return {"entrada": d["entrada"], "vendido": vendido, "pedidos": d["pedidos"], "proximo_nro": int(d.get("ultimo_nro") or 0) + 1}
+    return {"entrada": d["entrada"], "vendido": vendido, "pedidos": d["pedidos"], "proximo_nro": int(d.get("ultimo_nro") or 0) + 1,
+            "bulto": d.get("bulto") or {}, "bulto_en": d.get("bulto_en") or "doc"}
 
 
 @router.get(API + "/{cid}/stock")
@@ -308,6 +311,23 @@ async def api_stock_entrada(cid: str, request: Request, payload: Dict[str, Any] 
         for pid, cant in ent.items():
             if pid in ids:
                 d["entrada"][pid] = _entero(cant) + (int(d["entrada"].get(pid) or 0) if payload.get("sumar") else 0)
+        await kv.set(_k_stock(cid), d)
+    return {"ok": True, "stock": _stock_vista(d)}
+
+
+@router.post(API + "/{cid}/stock/bulto")
+async def api_stock_bulto(cid: str, request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """Cuánto trae el BULTO de cada artículo ({"bultos": {id_producto: cantidad}}) y en qué se cuenta (`en`: "doc" o "un")."""
+    set_current_sub(session_sub_from_request(request))
+    async with _LOCKS.setdefault(cid, asyncio.Lock()):
+        c = await _cat(cid)
+        ids = {str(p.get("id")) for p in c.get("productos") or []}
+        d = await _stock(cid)
+        for pid, n in (payload.get("bultos") if isinstance(payload.get("bultos"), dict) else {}).items():
+            if pid in ids and _entero(n, 100000) > 0:
+                d["bulto"][pid] = _entero(n, 100000)
+        if payload.get("en") in ("doc", "un"):
+            d["bulto_en"] = payload["en"]
         await kv.set(_k_stock(cid), d)
     return {"ok": True, "stock": _stock_vista(d)}
 
@@ -1084,7 +1104,7 @@ STOCK = r"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta nam
 #barra{position:sticky;top:0;z-index:5;background:#1c1917;color:#fff;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;padding:9px 10px}
 #barra a,#barra button{background:rgba(255,255,255,.13);color:#fff;border:0;border-radius:99px;padding:8px 14px;font:500 13px var(--sans);cursor:pointer;text-decoration:none;white-space:nowrap}
 #barra .ok{background:#e9c58b;color:#1c1917} #est{font-size:12.5px;color:#b9e0b9}
-#hoja{background:var(--papel);max-width:900px;margin:18px auto 40px;padding:40px 40px 36px;box-shadow:0 14px 40px rgba(0,0,0,.4)}
+#hoja{background:var(--papel);max-width:1040px;margin:18px auto 40px;padding:40px 40px 36px;box-shadow:0 14px 40px rgba(0,0,0,.4)}
 h1{font:500 16px var(--sans);letter-spacing:.3em;text-transform:uppercase;margin:0 0 4px} h2{font:500 13px var(--sans);letter-spacing:.28em;text-transform:uppercase;margin:38px 0 6px;border-bottom:1px solid var(--tinta);padding-bottom:8px}
 .hint{font-size:12px;color:var(--suave);margin:4px 0 0} .res{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 4px}
 .res div{flex:1;min-width:120px;background:var(--caja);border-radius:8px;padding:10px 12px} .res b{display:block;font:600 26px var(--serif)} .res span{font-size:9.5px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--suave)}
@@ -1096,14 +1116,15 @@ tr.lin td{padding:20px 0 6px;border-bottom:0} .lt{display:block;background:var(-
 .art{font-size:11px;font-weight:600;letter-spacing:.14em;white-space:nowrap} .nom{font-family:var(--serif);font-weight:500;font-size:18px;line-height:1.1}
 .ed{font:inherit;color:var(--tinta);background:var(--caja);border:1px dashed rgba(28,25,23,.35);border-radius:6px;padding:4px 8px}
 .ent{width:84px;text-align:center;font-weight:600;font-size:15px} .num{font:600 19px var(--serif)} .q{font:600 22px var(--serif)}
+.eq{font-size:12.5px;white-space:nowrap} .eq b{font:600 17px var(--serif)} .bu{width:58px;text-align:center;font-size:12.5px}
 .q.ok{color:#2e7d4f}.q.poco{color:#b9770e}.q.nada{color:#c0392b} tr.tot td{border-top:1px solid var(--tinta);border-bottom:0;font-weight:600;padding-top:12px}
 .barrita{height:5px;border-radius:9px;background:rgba(28,25,23,.12);margin-top:5px;overflow:hidden;min-width:70px} .barrita i{display:block;height:100%;background:#2e7d4f}
 .pe{border-bottom:1px solid var(--raya);padding:11px 0} .pe .c1{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap} .pe b{font:600 19px var(--serif)}
 .pe .det{font-size:12.5px;color:#4a433d;margin-top:6px;line-height:1.6;display:none} .pe.ab .det{display:block}
 .bp{font:500 12px var(--sans);padding:5px 11px;border-radius:99px;border:1px solid rgba(28,25,23,.35);background:#fff;cursor:pointer} .imp{display:none} #msg{color:var(--suave);text-align:center;padding:40px}
-@media(max-width:640px){#hoja{margin:0;padding:22px 12px;box-shadow:none}.ent{width:64px}.nom{font-size:16px}th.v,td.v{display:none}}
+@media(max-width:640px){#hoja{margin:0;padding:22px 12px;box-shadow:none}.ent{width:64px}.nom{font-size:16px}th.v,td.v{display:none}.eq b{font-size:15px}}
 @page{size:A4;margin:12mm 0}
-@media print{html,body,#hoja{background:#fff}#barra,.no-imp{display:none!important}#hoja{margin:0;max-width:none;box-shadow:none;padding:2mm 14mm 0}.ed{background:none;border:0;padding:0}.ent{display:none}.imp{display:inline}.pe .det{display:block}}
+@media print{html,body,#hoja{background:#fff}#barra,.no-imp{display:none!important}#hoja{margin:0;max-width:none;box-shadow:none;padding:2mm 14mm 0}.ed{background:none;border:0;padding:0}.ent,.bu{display:none}.imp{display:inline}.pe .det{display:block}}
 </style></head><body>
 <div id="barra" style="display:none"><a id="volver">◀ Editar</a><a id="alped" class="ok">🧾 Nuevo pedido</a><button id="pdf">⬇ PDF</button><span id="est"></span></div>
 <div id="hoja"><div id="msg">Abriendo…</div></div>
@@ -1119,11 +1140,19 @@ const ordenDe = k => k === "conj" ? 1e6 : k === "otros" ? 1e7 : +k;
 const plata = v => "$ " + (+v || 0).toLocaleString("es-AR", {minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2});
 const fecha = f => f ? f.slice(0, 10).split("-").reverse().join("/") : "";
 const nomDe = p => String(p.nombre || "").split(",")[0].trim();
+// EL BULTO de cada artículo: 50, salvo colaless, vedetinas y short que vienen de a 100. Se cambia en la casilla.
+const bultoDe = p => +(S.bulto || {})[p.id] || (/colaless|vedetina|short/i.test(p.nombre || "") ? 100 : 50);
+const porBulto = p => bultoDe(p) * (S.bulto_en === "un" ? 1 : 12);      // en unidades
+const enDoc = q => { const neg = q < 0, a = Math.abs(q), d = Math.floor(a / 12), r = a % 12; return (neg ? "−" : "") + (r ? `<b>${d}</b> doc + ${r} u` : `<b>${d}</b> doc`); };
+const enBul = (q, p) => { const pb = porBulto(p), neg = q < 0, a = Math.abs(q), b = Math.floor(a / pb), r = a - b * pb, doc = S.bulto_en !== "un";
+  const resto = !r ? "" : doc ? (r % 12 ? ` + ${(r / 12).toLocaleString("es-AR", {maximumFractionDigits: 1})} doc` : ` + ${r / 12} doc`) : ` + ${r} u`; return (neg ? "−" : "") + `<b>${b}</b> ${b === 1 ? "bulto" : "bultos"}${resto}`; };
 function numeros(){ let e = 0, v = 0; C.productos.forEach(p => { e += S.entrada[p.id] || 0; v += S.vendido[p.id] || 0; });
-  $("#rE").textContent = e; $("#rV").textContent = v; $("#rQ").textContent = e - v; $("#rP").textContent = S.pedidos.length; $("#tE").textContent = e; $("#tV").textContent = v; $("#tQ").textContent = e - v;
+  $("#rE").textContent = e; $("#rV").textContent = v; $("#rQ").textContent = e - v; $("#rP").textContent = S.pedidos.length; $("#tE").textContent = e; $("#tV").textContent = v; $("#tQ").textContent = e - v; $("#tD").innerHTML = enDoc(e - v);
+  let tb = 0; C.productos.forEach(p => { const q = (S.entrada[p.id] || 0) - (S.vendido[p.id] || 0); if(q > 0) tb += q / porBulto(p); }); $("#tB").innerHTML = `<b>${tb.toLocaleString("es-AR", {maximumFractionDigits: 1})}</b> bultos`;
   C.productos.forEach(p => { const tr = document.querySelector(`tr[data-id="${p.id}"]`); if(!tr) return; const en = S.entrada[p.id], ve = S.vendido[p.id] || 0, q = (en || 0) - ve;
     tr.querySelector(".ven").textContent = ve || "—"; const c = tr.querySelector(".q"); c.textContent = en == null && !ve ? "—" : q; c.className = "q " + (en == null && !ve ? "" : q < 0 ? "nada" : q === 0 ? "nada" : en && q <= en * .15 ? "poco" : "ok");
-    tr.querySelector(".barrita i").style.width = en ? Math.max(0, Math.min(100, q / en * 100)) + "%" : "0"; tr.querySelector(".imp").textContent = en == null ? "—" : en; }); }
+    tr.querySelector(".barrita i").style.width = en ? Math.max(0, Math.min(100, q / en * 100)) + "%" : "0"; tr.querySelector(".imp").textContent = en == null ? "—" : en;
+    const sin = en == null && !ve; tr.querySelector(".doc").innerHTML = sin ? "—" : enDoc(q); tr.querySelector(".bul").innerHTML = sin ? "—" : enBul(q, p); }); }
 function pedidos(){ const L = S.pedidos.slice().reverse();
   $("#peds").innerHTML = L.length ? L.map(pe => `<div class="pe ${abiertos[pe.id] ? "ab" : ""}" data-pe="${pe.id}"><div class="c1"><div><b>N° ${esc(pe.nro)}</b> · ${esc(pe.cliente || "sin nombre")} <span class="hint">· ${esc(pe.tipo)} · ${fecha(pe.fecha)}</span></div>
       <div><b>${pe.unidades}</b> <span class="hint">unidades ·</span> <b>${plata(pe.total)}</b> <span class="no-imp"> <button class="bp" data-ver>Ver</button> <button class="bp" data-anular>Anular</button></span></div></div>
@@ -1135,19 +1164,25 @@ function pintar(){
   $("#hoja").innerHTML = `<h1>Stock y pedidos</h1><p class="hint">${esc(C.nombre || "")}</p>
     <div class="res"><div><b id="rE">0</b><span>Entraron</span></div><div><b id="rV">0</b><span>En pedidos</span></div><div><b id="rQ">0</b><span>Quedan</span></div><div><b id="rP">0</b><span>Pedidos</span></div></div>
     <h2>Mercadería</h2><p class="hint no-imp">En "Entró" cargá la cantidad total que llegó de cada artículo (se guarda sola; Enter pasa al siguiente). "Queda" se va descontando con cada pedido confirmado.</p>
-    ${ps.length ? `<table><thead><tr><th>Art.</th><th>Producto</th><th class="c">Entró</th><th class="n">En pedidos</th><th class="n">Queda</th></tr></thead>
-      ${claves.map(k => `<tbody>${conTit ? `<tr class="lin"><td colspan="5"><span class="lt">${esc(tit(k))}</span></td></tr>` : ""}${grupos[k].map(p => `<tr data-id="${p.id}"><td class="art">${esc(p.articulo || "")}</td><td><div class="nom">${esc(nomDe(p))}</div><div class="barrita no-imp"><i></i></div></td>
+    ${ps.length ? `<table><thead><tr><th>Art.</th><th>Producto</th><th class="c">Entró</th><th class="n">En pedidos</th><th class="n">Queda</th><th class="n">En docenas</th><th class="n">En bultos</th><th class="c no-imp">Bulto de</th></tr></thead>
+      ${claves.map(k => `<tbody>${conTit ? `<tr class="lin"><td colspan="8"><span class="lt">${esc(tit(k))}</span></td></tr>` : ""}${grupos[k].map(p => `<tr data-id="${p.id}"><td class="art">${esc(p.articulo || "")}</td><td><div class="nom">${esc(nomDe(p))}</div><div class="barrita no-imp"><i></i></div></td>
         <td class="c"><input class="ed ent" data-e="${p.id}" type="number" min="0" step="1" inputmode="numeric" value="${S.entrada[p.id] == null ? "" : S.entrada[p.id]}" placeholder="0" aria-label="Cantidad que entró de ${esc(nomDe(p))}"><span class="imp num"></span></td>
-        <td class="n num ven">—</td><td class="n"><span class="q">—</span></td></tr>`).join("")}</tbody>`).join("")}
-      <tbody><tr class="tot"><td></td><td>Total</td><td class="c num" id="tE"></td><td class="n num" id="tV"></td><td class="n num" id="tQ"></td></tr></tbody></table>` : `<p class="hint">Este catálogo todavía no tiene productos.</p><span id="tE"></span><span id="tV"></span><span id="tQ"></span>`}
+        <td class="n num ven">—</td><td class="n"><span class="q">—</span></td><td class="n eq doc">—</td><td class="n eq bul">—</td>
+        <td class="c no-imp"><input class="ed bu" data-b="${p.id}" type="number" min="1" step="1" inputmode="numeric" value="${bultoDe(p)}" aria-label="Cuánto trae el bulto de ${esc(nomDe(p))}"></td></tr>`).join("")}</tbody>`).join("")}
+      <tbody><tr class="tot"><td></td><td>Total</td><td class="c num" id="tE"></td><td class="n num" id="tV"></td><td class="n num" id="tQ"></td><td class="n eq" id="tD"></td><td class="n eq" id="tB"></td><td class="no-imp"></td></tr></tbody></table>
+      <p class="hint no-imp" style="margin-top:12px">El bulto se cuenta en <select id="ben" class="ed" style="padding:2px 6px"><option value="doc">docenas</option><option value="un">unidades</option></select> · viene de 50, y de 100 en colaless, vedetinas y short. Si alguno es distinto, cambialo en "Bulto de".</p>`
+      : `<p class="hint">Este catálogo todavía no tiene productos.</p><span id="tE"></span><span id="tV"></span><span id="tQ"></span><span id="tD"></span><span id="tB"></span>`}
     <h2>Pedidos confirmados</h2><div id="peds"></div>`;
   document.querySelectorAll("[data-e]").forEach(x => { x.oninput = () => { const id = x.dataset.e, v = Math.max(0, Math.floor(+x.value || 0)); S.entrada[id] = v; numeros(); est("…"); clearTimeout(x._t);
       x._t = setTimeout(async () => { try{ const r = await post("/stock/entrada", {entradas: {[id]: v}}); S.vendido = r.stock.vendido; est("✓ guardado"); }catch(e){ est(e.message, true); } }, 500); };
     x.onkeydown = e => { if(e.key === "Enter"){ const t = [...document.querySelectorAll("[data-e]")], n = t[t.indexOf(x) + 1]; if(n){ n.focus(); n.select(); } } }; });
+  document.querySelectorAll("[data-b]").forEach(x => x.oninput = () => { const id = x.dataset.b, v = Math.floor(+x.value || 0); if(!(v > 0)) return; S.bulto = S.bulto || {}; S.bulto[id] = v; numeros(); est("…"); clearTimeout(x._t);
+    x._t = setTimeout(async () => { try{ await post("/stock/bulto", {bultos: {[id]: v}}); est("✓ guardado"); }catch(e){ est(e.message, true); } }, 500); });
+  if($("#ben")){ $("#ben").value = S.bulto_en === "un" ? "un" : "doc"; $("#ben").onchange = async () => { S.bulto_en = $("#ben").value; numeros(); try{ await post("/stock/bulto", {en: S.bulto_en}); est("✓ guardado"); }catch(e){ est(e.message, true); } }; }
   $("#peds").onclick = async e => { const d = e.target.closest("[data-pe]"); if(!d) return; const id = d.dataset.pe;
     if(e.target.closest("[data-ver]")){ abiertos[id] = !abiertos[id]; d.classList.toggle("ab"); }
     if(e.target.closest("[data-anular]")){ const pe = S.pedidos.find(x => x.id === id); if(!confirm(`¿Anular el pedido N° ${pe.nro} de ${pe.cliente || "sin nombre"}? Sus ${pe.unidades} unidades vuelven al stock.`)) return;
-      try{ const r = await post("/stock/pedido/" + id + "/anular"); const ent = S.entrada; S = r.stock; S.entrada = ent; pedidos(); numeros(); est("✓ pedido anulado"); }catch(er){ est(er.message, true); } } };
+      try{ const r = await post("/stock/pedido/" + id + "/anular"); const ent = S.entrada, bu = S.bulto, be = S.bulto_en; S = r.stock; S.entrada = ent; S.bulto = bu; S.bulto_en = be; pedidos(); numeros(); est("✓ pedido anulado"); }catch(er){ est(er.message, true); } } };
   pedidos(); numeros();
 }
 $("#pdf").onclick = () => window.print();
