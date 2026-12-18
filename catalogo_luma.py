@@ -30,7 +30,7 @@ from fastapi.responses import HTMLResponse, Response
 from imagenes_ia import _compress_ref, _pfx, kv, session_sub_from_request, set_current_sub
 
 router = APIRouter()
-VERSION = "1.15.0"
+VERSION = "1.15.1"
 FORMATOS = ("4:5", "9:16")       # el de las hojas; 4:5 (como las fotos) es el de siempre
 ESTILOS = ("figuritas", "editorial", "trio", "plena")      # cómo se arma la página izquierda de cada producto
 PREF = "/catalogo"
@@ -1011,7 +1011,7 @@ const quedaDe = i => { if(!ST) return null; const id = C.productos[i].id, e = ST
   const propio = ((ST.pedidos.find(x => x.id === P.confirmado) || {}).items || []).filter(x => x.pid === id).reduce((a, x) => a + x.cant, 0); return e - (ST.vendido[id] || 0) + propio; };
 function pintarQueda(){ C.productos.forEach((p, i) => { const d = document.querySelector(`[data-q="${i}"]`); if(!d) return; const q = quedaDe(i), c = +((P.cant || {})[i] || 0);
   if(q == null){ d.textContent = ""; return; } const falta = c > q; d.style.color = falta ? "#c0392b" : q - c <= 0 ? "#b9770e" : "#2e7d4f";
-  d.textContent = falta ? `⚠ Quedan ${q}: faltan ${c - q}` : c ? `Quedan ${q} → después de este pedido ${q - c}` : `Quedan ${q}`; });
+  d.textContent = falta ? `⚠ Quedan ${q} doc: faltan ${c - q}` : c ? `Quedan ${q} doc → después de este pedido ${q - c}` : `Quedan ${q} doc`; });
   if($("#conf")) $("#conf").textContent = P.confirmado && ST && ST.pedidos.some(x => x.id === P.confirmado) ? "✅ Guardar cambios del pedido" : "✅ Confirmar pedido"; }
 function totales(){ const t = cuentas(); pintarQueda();
   C.productos.forEach((p, i) => { const c = +((P.cant || {})[i] || 0), tr = document.querySelector(`tr[data-i="${i}"]`); if(!tr) return; tr.classList.toggle("vacio", !(c > 0)); tr.querySelector(".st").textContent = c > 0 ? plata(c * precioDe(p, i)) : "—"; tr.querySelector(".imp").textContent = c > 0 ? c : ""; });
@@ -1025,9 +1025,9 @@ function pintar(){
   const fila = ({p, i}) => { const nom = String(p.nombre || "").trim(), ic = nom.indexOf(","), t = ic > 3 ? nom.slice(0, ic).trim() : nom;
     const tal = String(p.talles || "").split(/[,·\/|;]+|\s{2,}/).map(x => x.trim()).filter(Boolean).join(" · "), pu = precioDe(p, i);
     return `<tr data-i="${i}"><td class="art">${esc(p.articulo || "")}</td><td><div class="nom">${esc(t)}</div><div class="sub2 no-imp">${esc([tal, p.colores].filter(Boolean).join(" — "))}</div><div class="sub2 no-imp" data-q="${i}" style="font-weight:600"></div>
-        <input class="ed det" data-det="${i}" value="${esc((P.det || {})[i] || "")}" placeholder="Talles y colores (ej: 3 M negro, 3 L nude)"></td>
-      <td class="c"><input class="ed cant no-imp" data-c="${i}" type="number" min="0" step="1" inputmode="numeric" value="${esc((P.cant || {})[i] || "")}" placeholder="0" aria-label="Cantidad de ${esc(t)}"><span class="imp cant"></span></td>
-      <td class="n pu pu0">${PROPIA ? `<input class="ed no-imp" data-pu="${i}" value="${esc((P.pu || {})[i] != null && (P.pu || {})[i] !== "" ? (P.pu || {})[i] : (pu ? plata(pu) : ""))}" style="width:104px;text-align:right" aria-label="Precio unitario"><span class="imp" data-pui="${i}">${pu ? plata(pu) : "—"}</span>` : (pu ? plata(pu) : "—")}</td>
+        <input class="ed det" data-det="${i}" value="${esc((P.det || {})[i] || "")}" placeholder="Talles y colores (ej: 2 doc M negro, 1 doc L nude)"></td>
+      <td class="c"><input class="ed cant no-imp" data-c="${i}" type="number" min="0" step="1" inputmode="numeric" value="${esc((P.cant || {})[i] || "")}" placeholder="0" aria-label="Docenas de ${esc(t)}"><span class="imp cant"></span></td>
+      <td class="n pu pu0">${PROPIA ? `<input class="ed no-imp" data-pu="${i}" value="${esc((P.pu || {})[i] != null && (P.pu || {})[i] !== "" ? (P.pu || {})[i] : (pu ? plata(pu) : ""))}" style="width:104px;text-align:right" aria-label="Precio por docena"><span class="imp" data-pui="${i}">${pu ? plata(pu) : "—"}</span>` : (pu ? plata(pu) : "—")}</td>
       <td class="n st">—</td></tr>`; };
   $("#hoja").innerHTML = `<div class="cab"><div>${L.logo ? `<img class="logo" src="${IMG}${L.logo}.jpg" alt="${esc(marca)}">` : `<div class="marca">${esc(marca)}</div>`}
         ${PROPIA ? `<div class="no-imp" style="margin-top:8px"><button id="logoB" class="ed" style="cursor:pointer;font-size:12px">🖼 ${L.logo ? "Cambiar el logo" : "Subir el logo"}</button>${L.logo ? ` <button id="logoX" class="ed" style="cursor:pointer;font-size:12px;background:none">Quitar</button>` : ""}<input type="file" id="logoF" accept="image/*" style="display:none"></div>` : ""}</div>
@@ -1037,15 +1037,15 @@ function pintar(){
     <div class="cli"><div><label>Cliente</label><input class="ed" data-p="cliente" value="${esc(P.cliente || "")}" placeholder="Nombre o razón social"></div><div><label>CUIT / DNI</label><input class="ed" data-p="cuit" value="${esc(P.cuit || "")}" placeholder=" "></div>
       <div><label>Dirección y localidad</label><input class="ed" data-p="dir" value="${esc(P.dir || "")}" placeholder=" "></div><div><label>Teléfono</label><input class="ed" data-p="tel" value="${esc(P.tel || "")}" placeholder=" "></div>
       <div><label>Envío / transporte</label><input class="ed" data-p="envio" value="${esc(P.envio || "")}" placeholder=" "></div><div><label>Forma de pago</label><input class="ed" data-p="pago" value="${esc(P.pago || "")}" placeholder=" "></div></div>
-    ${ps.length ? `<table><thead><tr><th>Art.</th><th>Producto</th><th class="c">Cant.</th><th class="n pu0">Precio u.</th><th class="n">Subtotal</th></tr></thead>
+    ${ps.length ? `<table><thead><tr><th>Art.</th><th>Producto</th><th class="c">Docenas</th><th class="n pu0">Precio x doc.</th><th class="n">Subtotal</th></tr></thead>
       ${claves.map(k => `<tbody class="grupo">${conTit ? `<tr class="lin"><td colspan="5"><span class="lt">${esc(tit(k))}</span></td></tr>` : ""}${grupos[k].map(fila).join("")}</tbody>`).join("")}</table>` : `<p style="text-align:center;color:var(--suave)">Este catálogo todavía no tiene productos.</p>`}
-    <div class="tot"><div><span>Unidades</span><b id="tUn">0</b></div><div><span>Subtotal</span><span id="tSub"></span></div>
+    <div class="tot"><div><span>Docenas</span><b id="tUn">0</b></div><div><span>Subtotal</span><span id="tSub"></span></div>
       <div class="no-imp"><span>Descuento %</span><input class="ed" data-p="desc" type="number" min="0" max="100" step="0.5" value="${esc(P.desc || "")}" placeholder="0" style="width:80px;text-align:right"></div>
       <div id="fDesc"><span>Descuento<span id="dImp"></span></span><span id="tDesc"></span></div><div class="gr"><span>Total</span><span id="tTot"></span></div></div>
     <div class="obs"><label>Observaciones</label><textarea class="ed" data-p="obs" placeholder="+ tocá acá para escribir (opcional)">${esc(P.obs || "")}</textarea><div class="imp" id="obsImp" style="white-space:pre-wrap;font-size:13px">${esc(P.obs || "")}</div></div>
     <div class="firmas ${P.tipo === "Remito" ? "si" : ""}"><div>Entregó</div><div>Recibí conforme · firma y aclaración</div></div>
     ${C.contacto ? `<div class="pie">${esc(C.contacto)}</div>` : ""}
-    <p class="ayuda">Cargá las cantidades: los totales se calculan solos. En el PDF salen sólo los artículos con cantidad. Lo que escribís queda guardado en este dispositivo.</p>`;
+    <p class="ayuda">Cargá las cantidades EN DOCENAS; el precio es por docena. Los totales se calculan solos. En el PDF salen sólo los artículos con cantidad. Lo que escribís queda guardado en este dispositivo.</p>`;
   document.querySelectorAll("[data-c]").forEach(x => x.oninput = () => { P.cant = P.cant || {}; const v = Math.max(0, Math.floor(+x.value || 0)); if(v) P.cant[x.dataset.c] = v; else delete P.cant[x.dataset.c]; guardar(); totales(); });
   document.querySelectorAll("[data-c]").forEach(x => x.onkeydown = e => { if(e.key === "Enter"){ const t = [...document.querySelectorAll("[data-c]")], n = t[t.indexOf(x) + 1]; if(n){ n.focus(); n.select(); } } });
   document.querySelectorAll("[data-det]").forEach(x => x.oninput = () => { P.det = P.det || {}; P.det[x.dataset.det] = x.value; guardar(); });
@@ -1065,8 +1065,8 @@ function pintar(){
 function textoWA(){ const t = cuentas(), r = [`*${P.tipo}${P.nro ? " N° " + P.nro : ""}* · ${fechaLinda(P.fecha)}`];
   if(P.cliente) r.push("Cliente: " + P.cliente + (P.cuit ? " · " + P.cuit : "")); if(P.dir) r.push(P.dir); if(P.tel) r.push("Tel: " + P.tel); r.push("");
   C.productos.forEach((p, i) => { const c = +((P.cant || {})[i] || 0); if(!(c > 0)) return; const pu = precioDe(p, i), nom = String(p.nombre || "").split(",")[0].trim(), d = (P.det || {})[i];
-    r.push(`${c} × ${p.articulo ? "Art. " + p.articulo + " " : ""}${nom}${d ? " (" + d + ")" : ""} · ${plata(pu)} c/u = ${plata(c * pu)}`); });
-  r.push(""); r.push(`Unidades: ${t.un}`); if(t.d){ r.push(`Subtotal: ${plata(t.sub)}`); r.push(`Descuento ${t.d}%: − ${plata(t.desc)}`); } r.push(`*Total: ${plata(t.total)}*`);
+    r.push(`${c} doc × ${p.articulo ? "Art. " + p.articulo + " " : ""}${nom}${d ? " (" + d + ")" : ""} · ${plata(pu)} la docena = ${plata(c * pu)}`); });
+  r.push(""); r.push(`Docenas: ${t.un}`); if(t.d){ r.push(`Subtotal: ${plata(t.sub)}`); r.push(`Descuento ${t.d}%: − ${plata(t.desc)}`); } r.push(`*Total: ${plata(t.total)}*`);
   if(P.envio) r.push("Envío: " + P.envio); if(P.pago) r.push("Pago: " + P.pago); if(P.obs) r.push("Obs.: " + P.obs); return r.join("\n"); }
 const hayAlgo = () => cuentas().un > 0;
 $("#pdf").onclick = () => { if(!hayAlgo()) return alert("Cargá al menos una cantidad."); const t = document.title; document.title = `${P.tipo}${P.nro ? " " + P.nro : ""}${P.cliente ? " - " + P.cliente : ""}`; window.print(); document.title = t; };
@@ -1075,7 +1075,7 @@ $("#tipo").onchange = () => { P.tipo = $("#tipo").value; guardar(); pintar(); };
 $("#vaciar").onclick = () => { if(!confirm("¿Vaciar todo y empezar una nueva?" + (P.confirmado ? " (El pedido confirmado queda guardado en Stock.)" : ""))) return; P = {tipo: P.tipo, fecha: hoy()}; guardar(); pintar(); };
 $("#conf").onclick = async () => { if(!hayAlgo()) return alert("Cargá al menos una cantidad.");
   const items = [], faltan = []; C.productos.forEach((p, i) => { const c = +((P.cant || {})[i] || 0); if(!(c > 0)) return; items.push({pid: p.id, cant: c, pu: precioDe(p, i), det: (P.det || {})[i] || ""});
-    const q = quedaDe(i); if(q != null && c > q) faltan.push(`${p.articulo || p.nombre}: pide ${c}, quedan ${q}`); });
+    const q = quedaDe(i); if(q != null && c > q) faltan.push(`${p.articulo || p.nombre}: pide ${c} doc, quedan ${q}`); });
   if(faltan.length && !confirm("OJO, no alcanza el stock de:\n\n" + faltan.join("\n") + "\n\n¿Confirmar igual?")) return;
   const av = (t, mal) => { $("#est").textContent = t; $("#est").style.color = mal ? "#f08080" : "#b9e0b9"; };
   try{ const r = await fetch(APIC + "/stock/pedido", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: P.confirmado || "", nro: P.nro || "", tipo: P.tipo, fecha: P.fecha, cliente: P.cliente, cuit: P.cuit, dir: P.dir, tel: P.tel, envio: P.envio, pago: P.pago, obs: P.obs, desc: P.desc, items})});
@@ -1116,7 +1116,7 @@ tr.lin td{padding:20px 0 6px;border-bottom:0} .lt{display:block;background:var(-
 .art{font-size:11px;font-weight:600;letter-spacing:.14em;white-space:nowrap} .nom{font-family:var(--serif);font-weight:500;font-size:18px;line-height:1.1}
 .ed{font:inherit;color:var(--tinta);background:var(--caja);border:1px dashed rgba(28,25,23,.35);border-radius:6px;padding:4px 8px}
 .ent{width:84px;text-align:center;font-weight:600;font-size:15px} .num{font:600 19px var(--serif)} .q{font:600 22px var(--serif)}
-.eq{font-size:12.5px;white-space:nowrap} .eq b{font:600 17px var(--serif)} .bu{width:58px;text-align:center;font-size:12.5px}
+.eq{font-size:12.5px;white-space:nowrap} .eq b{font:600 22px var(--serif)} .bu{width:58px;text-align:center;font-size:12.5px}
 .q.ok{color:#2e7d4f}.q.poco{color:#b9770e}.q.nada{color:#c0392b} tr.tot td{border-top:1px solid var(--tinta);border-bottom:0;font-weight:600;padding-top:12px}
 .barrita{height:5px;border-radius:9px;background:rgba(28,25,23,.12);margin-top:5px;overflow:hidden;min-width:70px} .barrita i{display:block;height:100%;background:#2e7d4f}
 .pe{border-bottom:1px solid var(--raya);padding:11px 0} .pe .c1{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap} .pe b{font:600 19px var(--serif)}
@@ -1142,46 +1142,45 @@ const fecha = f => f ? f.slice(0, 10).split("-").reverse().join("/") : "";
 const nomDe = p => String(p.nombre || "").split(",")[0].trim();
 // EL BULTO de cada artículo: 50, salvo colaless, vedetinas y short que vienen de a 100. Se cambia en la casilla.
 const bultoDe = p => +(S.bulto || {})[p.id] || (/colaless|vedetina|short/i.test(p.nombre || "") ? 100 : 50);
-const porBulto = p => bultoDe(p) * (S.bulto_en === "un" ? 1 : 12);      // en unidades
-const enDoc = q => { const neg = q < 0, a = Math.abs(q), d = Math.floor(a / 12), r = a % 12; return (neg ? "−" : "") + (r ? `<b>${d}</b> doc + ${r} u` : `<b>${d}</b> doc`); };
-const enBul = (q, p) => { const pb = porBulto(p), neg = q < 0, a = Math.abs(q), b = Math.floor(a / pb), r = a - b * pb, doc = S.bulto_en !== "un";
-  const resto = !r ? "" : doc ? (r % 12 ? ` + ${(r / 12).toLocaleString("es-AR", {maximumFractionDigits: 1})} doc` : ` + ${r / 12} doc`) : ` + ${r} u`; return (neg ? "−" : "") + `<b>${b}</b> ${b === 1 ? "bulto" : "bultos"}${resto}`; };
+// TODO EL STOCK VA EN DOCENAS (lo que entró, lo pedido y lo que queda); el bulto trae tantas docenas.
+const porBulto = p => bultoDe(p);
+const enBul = (q, p) => { const pb = porBulto(p), neg = q < 0, a = Math.abs(q), b = Math.floor(a / pb), r = a - b * pb;
+  return (neg ? "−" : "") + `<b>${b}</b> ${b === 1 ? "bulto" : "bultos"}${r ? ` + ${r} doc` : ""}`; };
 function numeros(){ let e = 0, v = 0; C.productos.forEach(p => { e += S.entrada[p.id] || 0; v += S.vendido[p.id] || 0; });
-  $("#rE").textContent = e; $("#rV").textContent = v; $("#rQ").textContent = e - v; $("#rP").textContent = S.pedidos.length; $("#tE").textContent = e; $("#tV").textContent = v; $("#tQ").textContent = e - v; $("#tD").innerHTML = enDoc(e - v);
-  let tb = 0; C.productos.forEach(p => { const q = (S.entrada[p.id] || 0) - (S.vendido[p.id] || 0); if(q > 0) tb += q / porBulto(p); }); $("#tB").innerHTML = `<b>${tb.toLocaleString("es-AR", {maximumFractionDigits: 1})}</b> bultos`;
+  $("#rE").textContent = e; $("#rV").textContent = v; $("#rQ").textContent = e - v; $("#rP").textContent = S.pedidos.length; $("#tE").textContent = e; $("#tV").textContent = v; $("#tQ").textContent = e - v;
+  let tb = 0; C.productos.forEach(p => { const q = (S.entrada[p.id] || 0) - (S.vendido[p.id] || 0); if(q > 0) tb += q / porBulto(p); }); $("#tB").innerHTML = `<b>${tb.toLocaleString("es-AR", {maximumFractionDigits: 1})}</b> bultos`; $("#rB").textContent = tb.toLocaleString("es-AR", {maximumFractionDigits: 1});
   C.productos.forEach(p => { const tr = document.querySelector(`tr[data-id="${p.id}"]`); if(!tr) return; const en = S.entrada[p.id], ve = S.vendido[p.id] || 0, q = (en || 0) - ve;
     tr.querySelector(".ven").textContent = ve || "—"; const c = tr.querySelector(".q"); c.textContent = en == null && !ve ? "—" : q; c.className = "q " + (en == null && !ve ? "" : q < 0 ? "nada" : q === 0 ? "nada" : en && q <= en * .15 ? "poco" : "ok");
     tr.querySelector(".barrita i").style.width = en ? Math.max(0, Math.min(100, q / en * 100)) + "%" : "0"; tr.querySelector(".imp").textContent = en == null ? "—" : en;
-    const sin = en == null && !ve; tr.querySelector(".doc").innerHTML = sin ? "—" : enDoc(q); tr.querySelector(".bul").innerHTML = sin ? "—" : enBul(q, p); }); }
+    const sin = en == null && !ve; tr.querySelector(".bul").innerHTML = sin ? "—" : enBul(q, p); }); }
 function pedidos(){ const L = S.pedidos.slice().reverse();
   $("#peds").innerHTML = L.length ? L.map(pe => `<div class="pe ${abiertos[pe.id] ? "ab" : ""}" data-pe="${pe.id}"><div class="c1"><div><b>N° ${esc(pe.nro)}</b> · ${esc(pe.cliente || "sin nombre")} <span class="hint">· ${esc(pe.tipo)} · ${fecha(pe.fecha)}</span></div>
-      <div><b>${pe.unidades}</b> <span class="hint">unidades ·</span> <b>${plata(pe.total)}</b> <span class="no-imp"> <button class="bp" data-ver>Ver</button> <button class="bp" data-anular>Anular</button></span></div></div>
-      <div class="det">${pe.items.map(it => `${it.cant} × ${it.articulo ? "Art. " + esc(it.articulo) + " " : ""}${esc(String(it.nombre || "").split(",")[0])}${it.det ? " (" + esc(it.det) + ")" : ""} · ${plata(it.pu)} c/u`).join("<br>")}${pe.desc ? `<br>Descuento ${pe.desc}%` : ""}${pe.obs ? `<br>Obs.: ${esc(pe.obs)}` : ""}</div></div>`).join("")
+      <div><b>${pe.unidades}</b> <span class="hint">docenas ·</span> <b>${plata(pe.total)}</b> <span class="no-imp"> <button class="bp" data-ver>Ver</button> <button class="bp" data-anular>Anular</button></span></div></div>
+      <div class="det">${pe.items.map(it => `${it.cant} doc × ${it.articulo ? "Art. " + esc(it.articulo) + " " : ""}${esc(String(it.nombre || "").split(",")[0])}${it.det ? " (" + esc(it.det) + ")" : ""} · ${plata(it.pu)} la docena`).join("<br>")}${pe.desc ? `<br>Descuento ${pe.desc}%` : ""}${pe.obs ? `<br>Obs.: ${esc(pe.obs)}` : ""}</div></div>`).join("")
     : `<p class="hint">Todavía no confirmaste ningún pedido. Armalo en "Nuevo pedido" y tocá "Confirmar pedido".</p>`; }
 function pintar(){
   const ps = C.productos.filter(p => p.nombre || p.articulo), grupos = {}; ps.forEach(p => (grupos[lineaDe(p)] = grupos[lineaDe(p)] || []).push(p));
   const claves = Object.keys(grupos).sort((a, b) => ordenDe(a) - ordenDe(b)), conTit = !(claves.length === 1 && claves[0] === "otros"), tit = k => ((C.lista || {}).titulos || {})[k] || LINEAS[k] || `Línea ${k}00`;
   $("#hoja").innerHTML = `<h1>Stock y pedidos</h1><p class="hint">${esc(C.nombre || "")}</p>
-    <div class="res"><div><b id="rE">0</b><span>Entraron</span></div><div><b id="rV">0</b><span>En pedidos</span></div><div><b id="rQ">0</b><span>Quedan</span></div><div><b id="rP">0</b><span>Pedidos</span></div></div>
-    <h2>Mercadería</h2><p class="hint no-imp">En "Entró" cargá la cantidad total que llegó de cada artículo (se guarda sola; Enter pasa al siguiente). "Queda" se va descontando con cada pedido confirmado.</p>
-    ${ps.length ? `<table><thead><tr><th>Art.</th><th>Producto</th><th class="c">Entró</th><th class="n">En pedidos</th><th class="n">Queda</th><th class="n">En docenas</th><th class="n">En bultos</th><th class="c no-imp">Bulto de</th></tr></thead>
-      ${claves.map(k => `<tbody>${conTit ? `<tr class="lin"><td colspan="8"><span class="lt">${esc(tit(k))}</span></td></tr>` : ""}${grupos[k].map(p => `<tr data-id="${p.id}"><td class="art">${esc(p.articulo || "")}</td><td><div class="nom">${esc(nomDe(p))}</div><div class="barrita no-imp"><i></i></div></td>
+    <div class="res"><div><b id="rE">0</b><span>Docenas que entraron</span></div><div><b id="rV">0</b><span>Docenas en pedidos</span></div><div><b id="rQ">0</b><span>Docenas que quedan</span></div><div style="background:#1c1917;color:#fff"><b id="rB">0</b><span style="color:#e9c58b">Bultos que quedan</span></div><div><b id="rP">0</b><span>Pedidos</span></div></div>
+    <h2>Mercadería</h2><p class="hint no-imp">En "Entró" cargá las DOCENAS que llegaron de cada artículo (se guarda sola; Enter pasa al siguiente). "Queda", también en docenas, se va descontando con cada pedido confirmado.</p>
+    ${ps.length ? `<table><thead><tr><th>Art.</th><th>Producto</th><th class="c">Entró (doc)</th><th class="n">En pedidos</th><th class="n">Queda</th><th class="n">En bultos</th><th class="c no-imp">Bulto de</th></tr></thead>
+      ${claves.map(k => `<tbody>${conTit ? `<tr class="lin"><td colspan="7"><span class="lt">${esc(tit(k))}</span></td></tr>` : ""}${grupos[k].map(p => `<tr data-id="${p.id}"><td class="art">${esc(p.articulo || "")}</td><td><div class="nom">${esc(nomDe(p))}</div><div class="barrita no-imp"><i></i></div></td>
         <td class="c"><input class="ed ent" data-e="${p.id}" type="number" min="0" step="1" inputmode="numeric" value="${S.entrada[p.id] == null ? "" : S.entrada[p.id]}" placeholder="0" aria-label="Cantidad que entró de ${esc(nomDe(p))}"><span class="imp num"></span></td>
-        <td class="n num ven">—</td><td class="n"><span class="q">—</span></td><td class="n eq doc">—</td><td class="n eq bul">—</td>
+        <td class="n num ven">—</td><td class="n"><span class="q">—</span></td><td class="n eq bul">—</td>
         <td class="c no-imp"><input class="ed bu" data-b="${p.id}" type="number" min="1" step="1" inputmode="numeric" value="${bultoDe(p)}" aria-label="Cuánto trae el bulto de ${esc(nomDe(p))}"></td></tr>`).join("")}</tbody>`).join("")}
-      <tbody><tr class="tot"><td></td><td>Total</td><td class="c num" id="tE"></td><td class="n num" id="tV"></td><td class="n num" id="tQ"></td><td class="n eq" id="tD"></td><td class="n eq" id="tB"></td><td class="no-imp"></td></tr></tbody></table>
-      <p class="hint no-imp" style="margin-top:12px">El bulto se cuenta en <select id="ben" class="ed" style="padding:2px 6px"><option value="doc">docenas</option><option value="un">unidades</option></select> · viene de 50, y de 100 en colaless, vedetinas y short. Si alguno es distinto, cambialo en "Bulto de".</p>`
-      : `<p class="hint">Este catálogo todavía no tiene productos.</p><span id="tE"></span><span id="tV"></span><span id="tQ"></span><span id="tD"></span><span id="tB"></span>`}
+      <tbody><tr class="tot"><td></td><td>Total</td><td class="c num" id="tE"></td><td class="n num" id="tV"></td><td class="n num" id="tQ"></td><td class="n eq" id="tB"></td><td class="no-imp"></td></tr></tbody></table>
+      <p class="hint no-imp" style="margin-top:12px">Todo va en docenas. El bulto viene de 50 docenas, y de 100 en colaless, vedetinas y short. Si alguno es distinto, cambialo en "Bulto de".</p>`
+      : `<p class="hint">Este catálogo todavía no tiene productos.</p><span id="tE"></span><span id="tV"></span><span id="tQ"></span><span id="tB"></span>`}
     <h2>Pedidos confirmados</h2><div id="peds"></div>`;
   document.querySelectorAll("[data-e]").forEach(x => { x.oninput = () => { const id = x.dataset.e, v = Math.max(0, Math.floor(+x.value || 0)); S.entrada[id] = v; numeros(); est("…"); clearTimeout(x._t);
       x._t = setTimeout(async () => { try{ const r = await post("/stock/entrada", {entradas: {[id]: v}}); S.vendido = r.stock.vendido; est("✓ guardado"); }catch(e){ est(e.message, true); } }, 500); };
     x.onkeydown = e => { if(e.key === "Enter"){ const t = [...document.querySelectorAll("[data-e]")], n = t[t.indexOf(x) + 1]; if(n){ n.focus(); n.select(); } } }; });
   document.querySelectorAll("[data-b]").forEach(x => x.oninput = () => { const id = x.dataset.b, v = Math.floor(+x.value || 0); if(!(v > 0)) return; S.bulto = S.bulto || {}; S.bulto[id] = v; numeros(); est("…"); clearTimeout(x._t);
     x._t = setTimeout(async () => { try{ await post("/stock/bulto", {bultos: {[id]: v}}); est("✓ guardado"); }catch(e){ est(e.message, true); } }, 500); });
-  if($("#ben")){ $("#ben").value = S.bulto_en === "un" ? "un" : "doc"; $("#ben").onchange = async () => { S.bulto_en = $("#ben").value; numeros(); try{ await post("/stock/bulto", {en: S.bulto_en}); est("✓ guardado"); }catch(e){ est(e.message, true); } }; }
   $("#peds").onclick = async e => { const d = e.target.closest("[data-pe]"); if(!d) return; const id = d.dataset.pe;
     if(e.target.closest("[data-ver]")){ abiertos[id] = !abiertos[id]; d.classList.toggle("ab"); }
-    if(e.target.closest("[data-anular]")){ const pe = S.pedidos.find(x => x.id === id); if(!confirm(`¿Anular el pedido N° ${pe.nro} de ${pe.cliente || "sin nombre"}? Sus ${pe.unidades} unidades vuelven al stock.`)) return;
+    if(e.target.closest("[data-anular]")){ const pe = S.pedidos.find(x => x.id === id); if(!confirm(`¿Anular el pedido N° ${pe.nro} de ${pe.cliente || "sin nombre"}? Sus ${pe.unidades} docenas vuelven al stock.`)) return;
       try{ const r = await post("/stock/pedido/" + id + "/anular"); const ent = S.entrada, bu = S.bulto, be = S.bulto_en; S = r.stock; S.entrada = ent; S.bulto = bu; S.bulto_en = be; pedidos(); numeros(); est("✓ pedido anulado"); }catch(er){ est(er.message, true); } } };
   pedidos(); numeros();
 }

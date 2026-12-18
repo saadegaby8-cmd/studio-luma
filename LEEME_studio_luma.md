@@ -4183,3 +4183,10 @@ En "Stock y pedidos", al lado de "Queda" van dos columnas: **en docenas** ("5 do
 ("2 bultos + 15 doc"). El bulto es de 50, y de 100 en los artículos cuyo nombre dice colaless, vedetina o short;
 se cambia por artículo en la casilla "Bulto de" y queda guardado. Abajo se elige si el bulto se cuenta en docenas
 (por defecto) o en unidades. El total suma docenas y bultos.
+
+## Catálogo v1.15.1 — Todo en docenas
+
+Corrección: el stock y los pedidos van en DOCENAS, no en unidades. "Entró", "En pedidos" y "Queda" son docenas;
+"En bultos" divide por el bulto (50 docenas; 100 en colaless, vedetinas y short). En la nota de pedido la cantidad
+es en docenas y el precio es por docena (subtotal = docenas × precio). Se quitó la columna "en docenas" y el
+selector docenas/unidades. Los números ya cargados no cambian: sólo cambia cómo se leen.
