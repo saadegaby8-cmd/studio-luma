@@ -4162,3 +4162,17 @@ cantidades (y talles/colores por renglón) y calcula subtotales, unidades, descu
 
 La nota de pedido muestra el logo (el mismo de la lista de precios) y, con sesión, tiene su botón para subirlo,
 cambiarlo o quitarlo ahí mismo. Vale también para el link público y el PDF.
+
+## Catálogo v1.14.0 — Stock y pedidos confirmados
+
+Pantalla nueva `/catalogo/stock?id=` (botón "📦 Stock y pedidos" en el editor y en la nota de pedido).
+
+- **Entró**: la cantidad total que llegó de cada artículo (el pedido a fábrica), por artículo. Se guarda sola.
+- **Confirmar pedido** (en la nota de pedido, sólo con sesión): guarda el pedido en el servidor y descuenta sus
+  cantidades. Si no alcanza el stock avisa antes y deja confirmar igual. Volver a confirmar el mismo pedido lo
+  actualiza, no descuenta dos veces. Numera solo (0001, 0002…) si el N° está vacío.
+- **Queda** = entró − pedidos confirmados, por artículo y en total, con color (verde, naranja cuando queda poco,
+  rojo en cero o negativo). La nota de pedido muestra "Quedan N" en cada artículo mientras se carga.
+- Lista de pedidos confirmados (cliente, fecha, unidades, total, detalle) con "Anular", que devuelve el stock.
+- Se guarda en Redis en una clave aparte (`catalogo:{id}:stock`), por id de producto: editar o reordenar el
+  catálogo no lo pisa. El link público no ve stock ni puede confirmar.

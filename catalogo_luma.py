@@ -30,7 +30,7 @@ from fastapi.responses import HTMLResponse, Response
 from imagenes_ia import _compress_ref, _pfx, kv, session_sub_from_request, set_current_sub
 
 router = APIRouter()
-VERSION = "1.13.1"
+VERSION = "1.14.0"
 FORMATOS = ("4:5", "9:16")       # el de las hojas; 4:5 (como las fotos) es el de siempre
 ESTILOS = ("figuritas", "editorial", "trio", "plena")      # cómo se arma la página izquierda de cada producto
 PREF = "/catalogo"
@@ -236,6 +236,139 @@ async def api_guardar(cid: str, request: Request, payload: Dict[str, Any] = Body
         c["actualizado"] = time.strftime("%Y-%m-%d %H:%M")
         await kv.set(_k(cid), c)
     return {"catalogo": c}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 📦 STOCK: lo que entró (el pedido a fábrica), los pedidos confirmados y lo que va quedando
+# Va en una clave aparte del catálogo: guardar el catálogo desde el editor no lo pisa.
+# ─────────────────────────────────────────────────────────────────────────────
+MAX_PEDIDOS = 2000
+
+
+def _k_stock(cid: str) -> str:
+    return _pfx() + f"catalogo:{cid}:stock"
+
+
+def _entero(v: Any, tope: int = 10_000_000) -> int:
+    try:
+        return max(0, min(tope, int(float(str(v).replace(",", ".").strip() or 0))))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _numero(v: Any) -> float:
+    try:
+        return round(max(0.0, min(1e12, float(v))), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+async def _stock(cid: str) -> Dict[str, Any]:
+    d = await kv.get(_k_stock(cid))
+    d = d if isinstance(d, dict) else {}
+    d.setdefault("entrada", {}); d.setdefault("pedidos", []); d.setdefault("ultimo_nro", 0)
+    return d
+
+
+async def _con_ids(cid: str, c: Dict[str, Any]) -> None:
+    """El stock se anota por el id del producto. Un catálogo viejo puede tener productos sin id: se les pone."""
+    falta = [p for p in c.get("productos") or [] if not _ID.fullmatch(str(p.get("id") or ""))]
+    if falta:
+        for p in falta:
+            p["id"] = secrets.token_hex(4)
+        await kv.set(_k(cid), c)
+
+
+def _stock_vista(d: Dict[str, Any]) -> Dict[str, Any]:
+    vendido: Dict[str, int] = {}
+    for pe in d["pedidos"]:
+        for it in pe.get("items") or []:
+            vendido[it["pid"]] = vendido.get(it["pid"], 0) + int(it.get("cant") or 0)
+    return {"entrada": d["entrada"], "vendido": vendido, "pedidos": d["pedidos"], "proximo_nro": int(d.get("ultimo_nro") or 0) + 1}
+
+
+@router.get(API + "/{cid}/stock")
+async def api_stock(cid: str, request: Request) -> Dict[str, Any]:
+    set_current_sub(session_sub_from_request(request))
+    async with _LOCKS.setdefault(cid, asyncio.Lock()):
+        c = await _cat(cid)
+        await _con_ids(cid, c)
+        return {"catalogo": c, "stock": _stock_vista(await _stock(cid))}
+
+
+@router.post(API + "/{cid}/stock/entrada")
+async def api_stock_entrada(cid: str, request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """Anota cuánto ENTRÓ de uno o varios artículos: {"entradas": {id_producto: cantidad}}. `sumar` lo agrega a lo que había."""
+    set_current_sub(session_sub_from_request(request))
+    async with _LOCKS.setdefault(cid, asyncio.Lock()):
+        c = await _cat(cid)
+        ids = {str(p.get("id")) for p in c.get("productos") or []}
+        d = await _stock(cid)
+        ent = payload.get("entradas") if isinstance(payload.get("entradas"), dict) else {}
+        for pid, cant in ent.items():
+            if pid in ids:
+                d["entrada"][pid] = _entero(cant) + (int(d["entrada"].get(pid) or 0) if payload.get("sumar") else 0)
+        await kv.set(_k_stock(cid), d)
+    return {"ok": True, "stock": _stock_vista(d)}
+
+
+@router.post(API + "/{cid}/stock/pedido")
+async def api_stock_pedido(cid: str, request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """CONFIRMA un pedido: queda guardado y sus cantidades se descuentan de lo que queda. Con `id` de uno ya
+    confirmado lo reemplaza (se corrigió el pedido), sin descontar dos veces."""
+    set_current_sub(session_sub_from_request(request))
+    async with _LOCKS.setdefault(cid, asyncio.Lock()):
+        c = await _cat(cid)
+        await _con_ids(cid, c)
+        prods = {str(p["id"]): p for p in c.get("productos") or []}
+        items = []
+        for it in (payload.get("items") if isinstance(payload.get("items"), list) else [])[:MAX_PRODUCTOS]:
+            pid, cant = str((it or {}).get("pid") or ""), _entero((it or {}).get("cant"))
+            if pid in prods and cant > 0:
+                p = prods[pid]
+                items.append({"pid": pid, "cant": cant, "pu": _numero(it.get("pu")), "det": _t(it.get("det"), 200),
+                              "articulo": p.get("articulo", ""), "nombre": p.get("nombre", "")})
+        if not items:
+            raise HTTPException(400, "El pedido no tiene ninguna cantidad cargada.")
+        d = await _stock(cid)
+        viejo = next((x for x in d["pedidos"] if x.get("id") == payload.get("id")), None) if payload.get("id") else None
+        if not viejo and len(d["pedidos"]) >= MAX_PEDIDOS:
+            raise HTTPException(400, "Hay demasiados pedidos guardados en este catálogo.")
+        nro = _t(payload.get("nro"), 20)
+        if not nro:
+            d["ultimo_nro"] = int(d.get("ultimo_nro") or 0) + 1
+            nro = f"{d['ultimo_nro']:04d}"
+        elif nro.isdigit():
+            d["ultimo_nro"] = max(int(d.get("ultimo_nro") or 0), int(nro))
+        pe = {"id": viejo["id"] if viejo else secrets.token_hex(5), "nro": nro, "tipo": _t(payload.get("tipo"), 30) or "Nota de pedido",
+              "fecha": _t(payload.get("fecha"), 10) or time.strftime("%Y-%m-%d"), "cliente": _t(payload.get("cliente"), 80),
+              "cuit": _t(payload.get("cuit"), 30), "dir": _t(payload.get("dir"), 120), "tel": _t(payload.get("tel"), 40),
+              "envio": _t(payload.get("envio"), 80), "pago": _t(payload.get("pago"), 80), "obs": _t(payload.get("obs"), 400),
+              "desc": max(0.0, min(100.0, _numero(payload.get("desc")))), "items": items,
+              "confirmado": (viejo or {}).get("confirmado") or time.strftime("%Y-%m-%d %H:%M")}
+        sub = sum(x["cant"] * x["pu"] for x in items)
+        pe["unidades"] = sum(x["cant"] for x in items); pe["total"] = round(sub * (1 - pe["desc"] / 100), 2)
+        if viejo:
+            d["pedidos"][d["pedidos"].index(viejo)] = pe
+        else:
+            d["pedidos"].append(pe)
+        await kv.set(_k_stock(cid), d)
+    return {"ok": True, "pedido": pe, "actualizado": bool(viejo), "stock": _stock_vista(d)}
+
+
+@router.post(API + "/{cid}/stock/pedido/{peid}/anular")
+async def api_stock_anular(cid: str, peid: str, request: Request) -> Dict[str, Any]:
+    """Anula un pedido confirmado: se borra y sus cantidades vuelven a estar disponibles."""
+    set_current_sub(session_sub_from_request(request))
+    async with _LOCKS.setdefault(cid, asyncio.Lock()):
+        await _cat(cid)
+        d = await _stock(cid)
+        antes = len(d["pedidos"])
+        d["pedidos"] = [x for x in d["pedidos"] if x.get("id") != peid]
+        if len(d["pedidos"]) == antes:
+            raise HTTPException(404, "No encuentro ese pedido.")
+        await kv.set(_k_stock(cid), d)
+    return {"ok": True, "stock": _stock_vista(d)}
 
 
 @router.post(API + "/{cid}/precio")
@@ -545,6 +678,7 @@ async def api_borrar(cid: str, request: Request) -> Dict[str, Any]:
     if c.get("token"):
         await kv.delete(_k_pub(c["token"]))
     await kv.delete(_k(cid))
+    await kv.delete(_k_stock(cid))
     await kv.set(_k_idx(), [x for x in ((await kv.get(_k_idx())) or []) if x != cid])
     return {"ok": True}
 
@@ -628,6 +762,14 @@ async def pagina_pedido(id: str = "") -> HTMLResponse:
         raise HTTPException(404, "No encuentro ese catálogo.")
     return HTMLResponse(PEDIDO.replace("%%DATA%%", f"{API}/{id}").replace("%%IMG%%", f"{API}/{id}/img/").replace("%%CAT%%", f"{PREF}/ver?id={id}")
                         .replace("%%TITULO%%", "Nota de pedido").replace("%%VOLVER%%", f"{PREF}?id={id}").replace("%%PROPIA%%", f"{API}/{id}"))
+
+
+@router.get(PREF + "/stock", response_class=HTMLResponse)
+async def pagina_stock(id: str = "") -> HTMLResponse:
+    if not _ID.fullmatch(id or ""):
+        raise HTTPException(404, "No encuentro ese catálogo.")
+    return HTMLResponse(STOCK.replace("%%API%%", f"{API}/{id}").replace("%%IMG%%", f"{API}/{id}/img/").replace("%%PED%%", f"{PREF}/pedido?id={id}")
+                        .replace("%%VOLVER%%", f"{PREF}?id={id}"))
 
 
 @router.get(PREF + "/ver", response_class=HTMLResponse)
@@ -824,12 +966,12 @@ tr.lin{break-after:avoid;page-break-after:avoid}
 </style></head><body>
 <div id="barra" style="display:none"><a id="volver" style="display:none">◀ Editar</a><a id="alcat">📖 Catálogo</a>
   <select id="tipo" aria-label="Tipo de documento"><option value="Nota de pedido">Nota de pedido</option><option value="Remito">Remito</option><option value="Presupuesto">Presupuesto</option></select>
-  <button id="pdf" class="ok">⬇ PDF</button><button id="wa" class="wa">WhatsApp ▸</button><button id="link" style="display:none">🔗 Link para el cliente</button><button id="vaciar">Vaciar</button><span id="est"></span></div>
+  <button id="pdf" class="ok">⬇ PDF</button><button id="wa" class="wa">WhatsApp ▸</button><button id="link" style="display:none">🔗 Link para el cliente</button><button id="conf" class="ok" style="display:none">✅ Confirmar pedido</button><a id="alstock" style="display:none">📦 Stock</a><button id="vaciar">Vaciar</button><span id="est"></span></div>
 <div id="hoja"><div id="msg">Abriendo…</div></div>
 <script>
 const IMG = "%%IMG%%", DATA = "%%DATA%%", CAT = "%%CAT%%", VOLVER = "%%VOLVER%%", APIC = "%%PROPIA%%", PROPIA = !!APIC;
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const $ = q => document.querySelector(q); let C = null, P = {}, CLAVE = "";
+const $ = q => document.querySelector(q); let C = null, P = {}, CLAVE = "", ST = null;
 const LINEAS = {"6": "Línea 600 · Seamless", "7": "Línea 700 · Morley", "8": "Línea 800 · Modeladora", "9": "Línea 900 · Segunda piel", "conj": "Conjuntos", "otros": "Otros artículos"};
 const lineaDe = p => { if(/\bconjuntos?\b/i.test(p.nombre || "")) return "conj"; const m = /\d+/.exec(p.articulo || ""), n = m ? +m[0] : 0; return n >= 100 ? String(Math.floor(n / 100)) : "otros"; };
 const ordenDe = k => k === "conj" ? 1e6 : k === "otros" ? 1e7 : +k;
@@ -844,7 +986,14 @@ const guardar = () => { try{ localStorage.setItem(CLAVE, JSON.stringify(P)); }ca
 const precioDe = (p, i) => { const k = (P.pu || {})[i]; return k != null && k !== "" ? num(k) : num(p.precio) * (1 + (+((C.lista || {}).ajuste || 0)) / 100); };
 function cuentas(){ let un = 0, sub = 0; C.productos.forEach((p, i) => { const c = +((P.cant || {})[i] || 0); if(c > 0){ un += c; sub += c * precioDe(p, i); } });
   const d = Math.min(100, Math.max(0, parseFloat(P.desc) || 0)); return {un, sub, d, desc: sub * d / 100, total: sub * (1 - d / 100)}; }
-function totales(){ const t = cuentas();
+// LO QUE QUEDA de cada artículo: entró − pedidos confirmados (sin contar este mismo pedido si ya estaba confirmado).
+const quedaDe = i => { if(!ST) return null; const id = C.productos[i].id, e = ST.entrada[id]; if(e == null) return null;
+  const propio = ((ST.pedidos.find(x => x.id === P.confirmado) || {}).items || []).filter(x => x.pid === id).reduce((a, x) => a + x.cant, 0); return e - (ST.vendido[id] || 0) + propio; };
+function pintarQueda(){ C.productos.forEach((p, i) => { const d = document.querySelector(`[data-q="${i}"]`); if(!d) return; const q = quedaDe(i), c = +((P.cant || {})[i] || 0);
+  if(q == null){ d.textContent = ""; return; } const falta = c > q; d.style.color = falta ? "#c0392b" : q - c <= 0 ? "#b9770e" : "#2e7d4f";
+  d.textContent = falta ? `⚠ Quedan ${q}: faltan ${c - q}` : c ? `Quedan ${q} → después de este pedido ${q - c}` : `Quedan ${q}`; });
+  if($("#conf")) $("#conf").textContent = P.confirmado && ST && ST.pedidos.some(x => x.id === P.confirmado) ? "✅ Guardar cambios del pedido" : "✅ Confirmar pedido"; }
+function totales(){ const t = cuentas(); pintarQueda();
   C.productos.forEach((p, i) => { const c = +((P.cant || {})[i] || 0), tr = document.querySelector(`tr[data-i="${i}"]`); if(!tr) return; tr.classList.toggle("vacio", !(c > 0)); tr.querySelector(".st").textContent = c > 0 ? plata(c * precioDe(p, i)) : "—"; tr.querySelector(".imp").textContent = c > 0 ? c : ""; });
   document.querySelectorAll("tbody.grupo").forEach(g => g.classList.toggle("vacio", !g.querySelector("tr[data-i]:not(.vacio)")));
   $("#tUn").textContent = t.un; $("#tSub").textContent = plata(t.sub); $("#tDesc").textContent = t.d ? "− " + plata(t.desc) : "—"; $("#tTot").textContent = plata(t.total); $("#fDesc").style.display = t.d ? "" : "none"; $("#dImp").textContent = t.d ? " (" + t.d + "%)" : ""; }
@@ -855,7 +1004,7 @@ function pintar(){
   const tit = k => (L.titulos || {})[k] || LINEAS[k] || `Línea ${k}00`;
   const fila = ({p, i}) => { const nom = String(p.nombre || "").trim(), ic = nom.indexOf(","), t = ic > 3 ? nom.slice(0, ic).trim() : nom;
     const tal = String(p.talles || "").split(/[,·\/|;]+|\s{2,}/).map(x => x.trim()).filter(Boolean).join(" · "), pu = precioDe(p, i);
-    return `<tr data-i="${i}"><td class="art">${esc(p.articulo || "")}</td><td><div class="nom">${esc(t)}</div><div class="sub2 no-imp">${esc([tal, p.colores].filter(Boolean).join(" — "))}</div>
+    return `<tr data-i="${i}"><td class="art">${esc(p.articulo || "")}</td><td><div class="nom">${esc(t)}</div><div class="sub2 no-imp">${esc([tal, p.colores].filter(Boolean).join(" — "))}</div><div class="sub2 no-imp" data-q="${i}" style="font-weight:600"></div>
         <input class="ed det" data-det="${i}" value="${esc((P.det || {})[i] || "")}" placeholder="Talles y colores (ej: 3 M negro, 3 L nude)"></td>
       <td class="c"><input class="ed cant no-imp" data-c="${i}" type="number" min="0" step="1" inputmode="numeric" value="${esc((P.cant || {})[i] || "")}" placeholder="0" aria-label="Cantidad de ${esc(t)}"><span class="imp cant"></span></td>
       <td class="n pu pu0">${PROPIA ? `<input class="ed no-imp" data-pu="${i}" value="${esc((P.pu || {})[i] != null && (P.pu || {})[i] !== "" ? (P.pu || {})[i] : (pu ? plata(pu) : ""))}" style="width:104px;text-align:right" aria-label="Precio unitario"><span class="imp" data-pui="${i}">${pu ? plata(pu) : "—"}</span>` : (pu ? plata(pu) : "—")}</td>
@@ -903,14 +1052,107 @@ const hayAlgo = () => cuentas().un > 0;
 $("#pdf").onclick = () => { if(!hayAlgo()) return alert("Cargá al menos una cantidad."); const t = document.title; document.title = `${P.tipo}${P.nro ? " " + P.nro : ""}${P.cliente ? " - " + P.cliente : ""}`; window.print(); document.title = t; };
 $("#wa").onclick = () => { if(!hayAlgo()) return alert("Cargá al menos una cantidad."); window.open("https://wa.me/?text=" + encodeURIComponent(textoWA()), "_blank"); };
 $("#tipo").onchange = () => { P.tipo = $("#tipo").value; guardar(); pintar(); };
-$("#vaciar").onclick = () => { if(!confirm("¿Vaciar todo y empezar una nueva?")) return; P = {tipo: P.tipo, fecha: hoy()}; guardar(); pintar(); };
+$("#vaciar").onclick = () => { if(!confirm("¿Vaciar todo y empezar una nueva?" + (P.confirmado ? " (El pedido confirmado queda guardado en Stock.)" : ""))) return; P = {tipo: P.tipo, fecha: hoy()}; guardar(); pintar(); };
+$("#conf").onclick = async () => { if(!hayAlgo()) return alert("Cargá al menos una cantidad.");
+  const items = [], faltan = []; C.productos.forEach((p, i) => { const c = +((P.cant || {})[i] || 0); if(!(c > 0)) return; items.push({pid: p.id, cant: c, pu: precioDe(p, i), det: (P.det || {})[i] || ""});
+    const q = quedaDe(i); if(q != null && c > q) faltan.push(`${p.articulo || p.nombre}: pide ${c}, quedan ${q}`); });
+  if(faltan.length && !confirm("OJO, no alcanza el stock de:\n\n" + faltan.join("\n") + "\n\n¿Confirmar igual?")) return;
+  const av = (t, mal) => { $("#est").textContent = t; $("#est").style.color = mal ? "#f08080" : "#b9e0b9"; };
+  try{ const r = await fetch(APIC + "/stock/pedido", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: P.confirmado || "", nro: P.nro || "", tipo: P.tipo, fecha: P.fecha, cliente: P.cliente, cuit: P.cuit, dir: P.dir, tel: P.tel, envio: P.envio, pago: P.pago, obs: P.obs, desc: P.desc, items})});
+    const j = await r.json().catch(() => ({})); if(!r.ok) throw new Error(j.detail || "No se pudo confirmar.");
+    ST = j.stock; P.confirmado = j.pedido.id; P.nro = j.pedido.nro; guardar(); pintar(); av(j.actualizado ? "✓ pedido N° " + j.pedido.nro + " actualizado" : "✓ pedido N° " + j.pedido.nro + " confirmado: ya descontó del stock"); }
+  catch(e){ av(e.message, true); } };
 (async () => { try{ const r = await fetch(DATA), j = await r.json(); if(!r.ok) throw new Error(j.detail || "No se pudo abrir.");
     C = j.catalogo; C.portada = C.portada || {}; C.productos = C.productos || []; CLAVE = "luma_pedido_" + (C.id || C.token || location.pathname);
     try{ P = JSON.parse(localStorage.getItem(CLAVE) || "{}") || {}; }catch(_){ P = {}; }
     P.tipo = P.tipo || "Nota de pedido"; P.fecha = P.fecha || hoy(); $("#tipo").value = P.tipo;
     $("#barra").style.display = "flex"; $("#alcat").href = CAT; if(VOLVER){ $("#volver").style.display = ""; $("#volver").href = VOLVER; }
+    if(PROPIA){ $("#conf").style.display = ""; $("#alstock").style.display = ""; $("#alstock").href = location.pathname.replace(/pedido$/, "stock") + location.search;
+      try{ const rs = await fetch(APIC + "/stock"), js = await rs.json(); if(rs.ok){ ST = js.stock; C.productos = js.catalogo.productos; } }catch(_){}
+      if(P.confirmado && ST && !ST.pedidos.some(x => x.id === P.confirmado)) delete P.confirmado; }
     if(PROPIA && C.token){ const u = location.origin + "/c/" + C.token + "/pedido"; $("#link").style.display = ""; $("#link").onclick = async () => { try{ await navigator.clipboard.writeText(u); $("#est").textContent = "✓ link copiado"; }catch(e){ prompt("Copiá el link:", u); } }; }
     pintar(); }catch(e){ $("#msg").textContent = e.message; } })();
+</script></body></html>"""
+
+# 📦 STOCK Y PEDIDOS: cuánto entró de cada artículo, cuánto se llevan los pedidos confirmados y cuánto queda.
+STOCK = r"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stock y pedidos</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600&family=Cormorant+Garamond:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{--caja:rgba(233,197,139,.24);--papel:#F6F1E9;--tinta:#1c1917;--suave:#8a7f74;--raya:rgba(28,25,23,.16);--serif:"Cormorant Garamond",Georgia,serif;--sans:Montserrat,system-ui,sans-serif}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact} html,body{margin:0;background:#211d1b;color:var(--tinta);font-family:var(--sans);font-size:14px}
+#barra{position:sticky;top:0;z-index:5;background:#1c1917;color:#fff;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;padding:9px 10px}
+#barra a,#barra button{background:rgba(255,255,255,.13);color:#fff;border:0;border-radius:99px;padding:8px 14px;font:500 13px var(--sans);cursor:pointer;text-decoration:none;white-space:nowrap}
+#barra .ok{background:#e9c58b;color:#1c1917} #est{font-size:12.5px;color:#b9e0b9}
+#hoja{background:var(--papel);max-width:900px;margin:18px auto 40px;padding:40px 40px 36px;box-shadow:0 14px 40px rgba(0,0,0,.4)}
+h1{font:500 16px var(--sans);letter-spacing:.3em;text-transform:uppercase;margin:0 0 4px} h2{font:500 13px var(--sans);letter-spacing:.28em;text-transform:uppercase;margin:38px 0 6px;border-bottom:1px solid var(--tinta);padding-bottom:8px}
+.hint{font-size:12px;color:var(--suave);margin:4px 0 0} .res{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 4px}
+.res div{flex:1;min-width:120px;background:var(--caja);border-radius:8px;padding:10px 12px} .res b{display:block;font:600 26px var(--serif)} .res span{font-size:9.5px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--suave)}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+th{font-size:9.5px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--suave);text-align:left;padding:12px 8px 8px 0;border-bottom:1px solid var(--tinta);white-space:nowrap}
+td{padding:8px 8px 8px 0;border-bottom:1px solid var(--raya);vertical-align:middle} tr{break-inside:avoid}
+th.n,td.n{text-align:right;padding-right:0;white-space:nowrap} th.c,td.c{text-align:center}
+tr.lin td{padding:20px 0 6px;border-bottom:0} .lt{display:block;background:var(--caja);border-radius:6px;padding:5px 10px;font-weight:500;font-size:12px;letter-spacing:.28em;text-transform:uppercase}
+.art{font-size:11px;font-weight:600;letter-spacing:.14em;white-space:nowrap} .nom{font-family:var(--serif);font-weight:500;font-size:18px;line-height:1.1}
+.ed{font:inherit;color:var(--tinta);background:var(--caja);border:1px dashed rgba(28,25,23,.35);border-radius:6px;padding:4px 8px}
+.ent{width:84px;text-align:center;font-weight:600;font-size:15px} .num{font:600 19px var(--serif)} .q{font:600 22px var(--serif)}
+.q.ok{color:#2e7d4f}.q.poco{color:#b9770e}.q.nada{color:#c0392b} tr.tot td{border-top:1px solid var(--tinta);border-bottom:0;font-weight:600;padding-top:12px}
+.barrita{height:5px;border-radius:9px;background:rgba(28,25,23,.12);margin-top:5px;overflow:hidden;min-width:70px} .barrita i{display:block;height:100%;background:#2e7d4f}
+.pe{border-bottom:1px solid var(--raya);padding:11px 0} .pe .c1{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap} .pe b{font:600 19px var(--serif)}
+.pe .det{font-size:12.5px;color:#4a433d;margin-top:6px;line-height:1.6;display:none} .pe.ab .det{display:block}
+.bp{font:500 12px var(--sans);padding:5px 11px;border-radius:99px;border:1px solid rgba(28,25,23,.35);background:#fff;cursor:pointer} .imp{display:none} #msg{color:var(--suave);text-align:center;padding:40px}
+@media(max-width:640px){#hoja{margin:0;padding:22px 12px;box-shadow:none}.ent{width:64px}.nom{font-size:16px}th.v,td.v{display:none}}
+@page{size:A4;margin:12mm 0}
+@media print{html,body,#hoja{background:#fff}#barra,.no-imp{display:none!important}#hoja{margin:0;max-width:none;box-shadow:none;padding:2mm 14mm 0}.ed{background:none;border:0;padding:0}.ent{display:none}.imp{display:inline}.pe .det{display:block}}
+</style></head><body>
+<div id="barra" style="display:none"><a id="volver">◀ Editar</a><a id="alped" class="ok">🧾 Nuevo pedido</a><button id="pdf">⬇ PDF</button><span id="est"></span></div>
+<div id="hoja"><div id="msg">Abriendo…</div></div>
+<script>
+const API = "%%API%%", PED = "%%PED%%", VOLVER = "%%VOLVER%%";
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $ = q => document.querySelector(q); let C = null, S = null, abiertos = {};
+const est = (t, mal) => { $("#est").textContent = t; $("#est").style.color = mal ? "#f08080" : "#b9e0b9"; };
+const post = async (u, b) => { const r = await fetch(API + u, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b || {})}); const j = await r.json().catch(() => ({})); if(!r.ok) throw new Error(j.detail || "No se pudo guardar."); return j; };
+const LINEAS = {"6": "Línea 600 · Seamless", "7": "Línea 700 · Morley", "8": "Línea 800 · Modeladora", "9": "Línea 900 · Segunda piel", "conj": "Conjuntos", "otros": "Otros artículos"};
+const lineaDe = p => { if(/\bconjuntos?\b/i.test(p.nombre || "")) return "conj"; const m = /\d+/.exec(p.articulo || ""), n = m ? +m[0] : 0; return n >= 100 ? String(Math.floor(n / 100)) : "otros"; };
+const ordenDe = k => k === "conj" ? 1e6 : k === "otros" ? 1e7 : +k;
+const plata = v => "$ " + (+v || 0).toLocaleString("es-AR", {minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2});
+const fecha = f => f ? f.slice(0, 10).split("-").reverse().join("/") : "";
+const nomDe = p => String(p.nombre || "").split(",")[0].trim();
+function numeros(){ let e = 0, v = 0; C.productos.forEach(p => { e += S.entrada[p.id] || 0; v += S.vendido[p.id] || 0; });
+  $("#rE").textContent = e; $("#rV").textContent = v; $("#rQ").textContent = e - v; $("#rP").textContent = S.pedidos.length; $("#tE").textContent = e; $("#tV").textContent = v; $("#tQ").textContent = e - v;
+  C.productos.forEach(p => { const tr = document.querySelector(`tr[data-id="${p.id}"]`); if(!tr) return; const en = S.entrada[p.id], ve = S.vendido[p.id] || 0, q = (en || 0) - ve;
+    tr.querySelector(".ven").textContent = ve || "—"; const c = tr.querySelector(".q"); c.textContent = en == null && !ve ? "—" : q; c.className = "q " + (en == null && !ve ? "" : q < 0 ? "nada" : q === 0 ? "nada" : en && q <= en * .15 ? "poco" : "ok");
+    tr.querySelector(".barrita i").style.width = en ? Math.max(0, Math.min(100, q / en * 100)) + "%" : "0"; tr.querySelector(".imp").textContent = en == null ? "—" : en; }); }
+function pedidos(){ const L = S.pedidos.slice().reverse();
+  $("#peds").innerHTML = L.length ? L.map(pe => `<div class="pe ${abiertos[pe.id] ? "ab" : ""}" data-pe="${pe.id}"><div class="c1"><div><b>N° ${esc(pe.nro)}</b> · ${esc(pe.cliente || "sin nombre")} <span class="hint">· ${esc(pe.tipo)} · ${fecha(pe.fecha)}</span></div>
+      <div><b>${pe.unidades}</b> <span class="hint">unidades ·</span> <b>${plata(pe.total)}</b> <span class="no-imp"> <button class="bp" data-ver>Ver</button> <button class="bp" data-anular>Anular</button></span></div></div>
+      <div class="det">${pe.items.map(it => `${it.cant} × ${it.articulo ? "Art. " + esc(it.articulo) + " " : ""}${esc(String(it.nombre || "").split(",")[0])}${it.det ? " (" + esc(it.det) + ")" : ""} · ${plata(it.pu)} c/u`).join("<br>")}${pe.desc ? `<br>Descuento ${pe.desc}%` : ""}${pe.obs ? `<br>Obs.: ${esc(pe.obs)}` : ""}</div></div>`).join("")
+    : `<p class="hint">Todavía no confirmaste ningún pedido. Armalo en "Nuevo pedido" y tocá "Confirmar pedido".</p>`; }
+function pintar(){
+  const ps = C.productos.filter(p => p.nombre || p.articulo), grupos = {}; ps.forEach(p => (grupos[lineaDe(p)] = grupos[lineaDe(p)] || []).push(p));
+  const claves = Object.keys(grupos).sort((a, b) => ordenDe(a) - ordenDe(b)), conTit = !(claves.length === 1 && claves[0] === "otros"), tit = k => ((C.lista || {}).titulos || {})[k] || LINEAS[k] || `Línea ${k}00`;
+  $("#hoja").innerHTML = `<h1>Stock y pedidos</h1><p class="hint">${esc(C.nombre || "")}</p>
+    <div class="res"><div><b id="rE">0</b><span>Entraron</span></div><div><b id="rV">0</b><span>En pedidos</span></div><div><b id="rQ">0</b><span>Quedan</span></div><div><b id="rP">0</b><span>Pedidos</span></div></div>
+    <h2>Mercadería</h2><p class="hint no-imp">En "Entró" cargá la cantidad total que llegó de cada artículo (se guarda sola; Enter pasa al siguiente). "Queda" se va descontando con cada pedido confirmado.</p>
+    ${ps.length ? `<table><thead><tr><th>Art.</th><th>Producto</th><th class="c">Entró</th><th class="n">En pedidos</th><th class="n">Queda</th></tr></thead>
+      ${claves.map(k => `<tbody>${conTit ? `<tr class="lin"><td colspan="5"><span class="lt">${esc(tit(k))}</span></td></tr>` : ""}${grupos[k].map(p => `<tr data-id="${p.id}"><td class="art">${esc(p.articulo || "")}</td><td><div class="nom">${esc(nomDe(p))}</div><div class="barrita no-imp"><i></i></div></td>
+        <td class="c"><input class="ed ent" data-e="${p.id}" type="number" min="0" step="1" inputmode="numeric" value="${S.entrada[p.id] == null ? "" : S.entrada[p.id]}" placeholder="0" aria-label="Cantidad que entró de ${esc(nomDe(p))}"><span class="imp num"></span></td>
+        <td class="n num ven">—</td><td class="n"><span class="q">—</span></td></tr>`).join("")}</tbody>`).join("")}
+      <tbody><tr class="tot"><td></td><td>Total</td><td class="c num" id="tE"></td><td class="n num" id="tV"></td><td class="n num" id="tQ"></td></tr></tbody></table>` : `<p class="hint">Este catálogo todavía no tiene productos.</p><span id="tE"></span><span id="tV"></span><span id="tQ"></span>`}
+    <h2>Pedidos confirmados</h2><div id="peds"></div>`;
+  document.querySelectorAll("[data-e]").forEach(x => { x.oninput = () => { const id = x.dataset.e, v = Math.max(0, Math.floor(+x.value || 0)); S.entrada[id] = v; numeros(); est("…"); clearTimeout(x._t);
+      x._t = setTimeout(async () => { try{ const r = await post("/stock/entrada", {entradas: {[id]: v}}); S.vendido = r.stock.vendido; est("✓ guardado"); }catch(e){ est(e.message, true); } }, 500); };
+    x.onkeydown = e => { if(e.key === "Enter"){ const t = [...document.querySelectorAll("[data-e]")], n = t[t.indexOf(x) + 1]; if(n){ n.focus(); n.select(); } } }; });
+  $("#peds").onclick = async e => { const d = e.target.closest("[data-pe]"); if(!d) return; const id = d.dataset.pe;
+    if(e.target.closest("[data-ver]")){ abiertos[id] = !abiertos[id]; d.classList.toggle("ab"); }
+    if(e.target.closest("[data-anular]")){ const pe = S.pedidos.find(x => x.id === id); if(!confirm(`¿Anular el pedido N° ${pe.nro} de ${pe.cliente || "sin nombre"}? Sus ${pe.unidades} unidades vuelven al stock.`)) return;
+      try{ const r = await post("/stock/pedido/" + id + "/anular"); const ent = S.entrada; S = r.stock; S.entrada = ent; pedidos(); numeros(); est("✓ pedido anulado"); }catch(er){ est(er.message, true); } } };
+  pedidos(); numeros();
+}
+$("#pdf").onclick = () => window.print();
+(async () => { try{ const r = await fetch(API + "/stock"), j = await r.json(); if(!r.ok) throw new Error(j.detail || "No se pudo abrir.");
+    C = j.catalogo; C.productos = C.productos || []; S = j.stock; $("#barra").style.display = "flex"; $("#volver").href = VOLVER; $("#alped").href = PED; pintar(); }catch(e){ $("#msg").textContent = e.message; } })();
 </script></body></html>"""
 
 EDITOR = r"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -968,7 +1210,7 @@ function pintar(){
       <label style="display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--ink)"><input type="checkbox" id="interc" style="width:auto" ${C.intercalar !== false ? "checked" : ""}> Intercalar la foto grupal: en un producto a la derecha, en el siguiente a la izquierda</label>
       <div class="fila" style="margin-top:12px"><button class="go" id="iaTodo">🤖 Acomodar todo el catálogo con IA (todo en figuritas)</button><span class="hint" id="iaEst">Mira las fotos de cada producto y arma el collage de cada página sin tapar caras ni prendas. Pisa lo acomodado a mano.</span></div>
       <div class="fila" style="margin-top:10px"><a class="btn go" href="${PREF}/ver?id=${C.id}" target="_blank">👁 Ver y acomodar el catálogo</a>
-        <a class="btn" href="${PREF}/precios?id=${C.id}" target="_blank">💲 Lista de precios</a><a class="btn" href="${PREF}/pedido?id=${C.id}" target="_blank">🧾 Nota de pedido</a>
+        <a class="btn" href="${PREF}/precios?id=${C.id}" target="_blank">💲 Lista de precios</a><a class="btn" href="${PREF}/pedido?id=${C.id}" target="_blank">🧾 Nota de pedido</a><a class="btn" href="${PREF}/stock?id=${C.id}" target="_blank">📦 Stock y pedidos</a>
         ${C.token ? `<button id="copiar">🔗 Copiar el link para clientas</button><button id="despub">Despublicar</button>` : `<button id="pub">🌐 Publicar (link para clientas)</button>`}
         <span class="hint" id="est"></span><span style="flex:1"></span><button id="otros">Mis catálogos</button></div>
       ${C.token ? `<div class="hint" style="margin-top:6px">Publicado: <a href="${link}" target="_blank">${esc(link)}</a> · lo abre cualquiera que tenga el link, sin iniciar sesión.</div>` : `<div class="hint" style="margin-top:6px">Sin publicar: sólo lo ves vos.</div>`}</div>
