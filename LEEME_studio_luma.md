@@ -4176,3 +4176,10 @@ Pantalla nueva `/catalogo/stock?id=` (botón "📦 Stock y pedidos" en el editor
 - Lista de pedidos confirmados (cliente, fecha, unidades, total, detalle) con "Anular", que devuelve el stock.
 - Se guarda en Redis en una clave aparte (`catalogo:{id}:stock`), por id de producto: editar o reordenar el
   catálogo no lo pisa. El link público no ve stock ni puede confirmar.
+
+## Catálogo v1.15.0 — Stock en docenas y en bultos
+
+En "Stock y pedidos", al lado de "Queda" van dos columnas: **en docenas** ("5 doc + 10 u") y **en bultos**
+("2 bultos + 15 doc"). El bulto es de 50, y de 100 en los artículos cuyo nombre dice colaless, vedetina o short;
+se cambia por artículo en la casilla "Bulto de" y queda guardado. Abajo se elige si el bulto se cuenta en docenas
+(por defecto) o en unidades. El total suma docenas y bultos.
