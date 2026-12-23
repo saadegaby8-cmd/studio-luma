@@ -4216,3 +4216,8 @@ Si fal contesta con error al consultar el pedido, se ve en la pantalla y queda e
   parecer pozos. Sin metal, con brillo mínimo acotado y revelado AgX en vez de ACES.
 - **Foto real**: el botón manda la vista del visor (ángulo, encuadre, luz) como guía y las fotos de referencia como
   identidad; se genera a 4K. En la página quedan las últimas 12 (a 3072 px) y a Drive, si está conectado, va la original. Se le puede pedir pelo, ropa o fondo.
+
+## Cabeza 3D v1.1.1 — "Copiar link"
+
+- Al lado de "Bajar .glb": copia el link del original en fal, para trabajar la cabeza afuera sin subir 80 MB. Quien
+  tenga ese link puede bajar el modelo. Las importadas no tienen.

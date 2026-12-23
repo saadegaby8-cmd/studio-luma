@@ -34,7 +34,7 @@ from personajes import (FAL_BASE, PJ_DIR, _bind, _cobrar, _compress_ref, _doc, _
                         gemini_generate)
 from videos_luma import _spawn
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 PREF = "/cabeza3d"
 API = PREF + "/api"
 MODELO = os.getenv("FAL_CABEZA3D_MODEL", "fal-ai/hyper3d/rodin/v2.5")
@@ -550,6 +550,15 @@ async def api_glb(pid: str, vid: str, bajar: int = 0) -> Response:
     return Response(datos, media_type="model/gltf-binary", headers=h)
 
 
+@router.get(API + "/{pid}/glb/{vid}/link")
+async def api_glb_link(pid: str, vid: str) -> Dict[str, Any]:
+    """El link del original en fal, para trabajarlo afuera sin mover un archivo de 80 MB."""
+    u = (await _ver(pid, vid)).get("url")
+    if not u:
+        raise HTTPException(404, "Esta cabeza se importó: no tiene link de fal. Bajá el .glb.")
+    return {"url": u}
+
+
 @router.delete(API + "/{pid}/glb/{vid}")
 async def api_glb_borrar(pid: str, vid: str) -> Dict[str, Any]:
     v = await _ver(pid, vid)
@@ -679,7 +688,7 @@ input[type=text],select{background:#141318;color:var(--ink);border:1px solid var
     <select id="luz"><option value="ventana">Ventana de costado</option><option value="pareja">Luz pareja</option><option value="contra">Contraluz</option></select>
     <label class="fila hint">Relieve de la piel <input type="range" id="rel" min="0" max="100" value="25" style="width:110px"></label>
     <button class="sm" id="bArc">Sin textura (ver la forma)</button><button class="sm" id="bGiro">↻ Está mirando para otro lado</button>
-    <a class="btn sm" id="bBajar">⬇️ Bajar .glb</a><button class="sm" id="bFoto">📷 Bajar foto</button><button class="sm" id="bBorrar">🗑 Borrar</button></div></div>
+    <a class="btn sm" id="bBajar">⬇️ Bajar .glb</a><button class="sm" id="bLink">🔗 Copiar link</button><button class="sm" id="bFoto">📷 Bajar foto</button><button class="sm" id="bBorrar">🗑 Borrar</button></div></div>
 <div class="card" id="cFoto" style="display:none"><h2>4 · Convertirla en foto real</h2>
   <p class="hint">Girá la cabeza, elegí la luz y tocá el botón: sale una foto en alta con ese ángulo y esa luz, y con la cara de sus fotos. El 3D es la guía; la piel, los ojos y el pelo salen de verdad.</p>
   <div class="fila"><input type="text" id="pedFoto" placeholder="Opcional: pelo suelto, corpiño negro, fondo de playa…" style="flex:1;min-width:220px"><button class="go" id="bReal">📸 Hacer la foto</button></div>
@@ -743,6 +752,7 @@ $("#bGen").onclick = async () => { $("#bGen").disabled = true; try{ await post("
 $("#bImp").onclick = () => $("#fGlb").click();
 $("#fGlb").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if(!f) return; toast("Subiendo…", 60000);
   try{ await api("/importar?nombre=" + encodeURIComponent(f.name.replace(/\.glb$/i, "")), {method: "POST", body: f}); VER = null; await cargar(); toast("✓ Importada"); }catch(x){ toast(x.message, 8000); } };
+$("#bLink").onclick = async () => { try{ const {url} = await api("/glb/" + VER + "/link"); try{ await navigator.clipboard.writeText(url); toast("✓ Link copiado"); }catch(e){ prompt("Copiá este link:", url); } }catch(e){ toast(e.message, 7000); } };
 $("#bBorrar").onclick = async () => { if(!confirm("¿Borrar esta cabeza? No se puede deshacer.")) return; try{ await api("/glb/" + VER, {method: "DELETE"}); VER = null; await cargar(); }catch(e){ toast(e.message); } };
 if(PID) cargar().catch(e => toast(e.message, 9000)); else $("#eRefs").textContent = "Entrá desde la ficha de un personaje.";
 </script>
