@@ -34,7 +34,7 @@ from personajes import (FAL_BASE, PJ_DIR, _bind, _cobrar, _compress_ref, _doc, _
                         gemini_generate)
 from videos_luma import _spawn
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 PREF = "/cabeza3d"
 API = PREF + "/api"
 MODELO = os.getenv("FAL_CABEZA3D_MODEL", "fal-ai/hyper3d/rodin/v2.5")
@@ -776,7 +776,7 @@ const LUZ = {ventana: [.35, .3, 3.1, [-3.2, 1.5, 3], 1.5, 0x5b5a5c, 0xfff0e0], p
 function luz(k){ const [a, e, s, pos, tam, f, c] = LUZ[k]; amb.intensity = a; esc3.background.set(f);
   const d = new THREE.Vector3(...pos).normalize(), u = new THREE.Vector3(0, 1, 0).cross(d).normalize(), v = d.clone().cross(u);
   PANEL.forEach(([l, [x, y]]) => { l.position.set(...pos).addScaledVector(u, x * tam).addScaledVector(v, y * tam); l.color.set(c); l.intensity = s / PANEL.length; });
-  if(act) act.traverse(o => { if(o.isMesh) [].concat(o.material).forEach(m => { m.envMapIntensity = e; }); }); ren.shadowMap.needsUpdate = true; }
+  if(act) act.traverse(o => { if(o.isMesh) [].concat(o.material).forEach(m => { m.envMapIntensity = m.name.startsWith("ojo") ? .4 : e; }); }); ren.shadowMap.needsUpdate = true; }
 // PIEL: la luz entra y sale un poco más allá, sobre todo la roja. Eso ablanda el borde de la sombra y lo entibia. El rojo
 // además mira la forma suave (sin el relieve del mapa): por eso las pecas dejan de parecer pozos.
 const CUERPO = THREE.ShaderChunk.lights_physical_pars_fragment, DIF = "reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );";
@@ -785,7 +785,9 @@ const PIEL = CUERPO.replace(DIF, `{ vec3 nS = normalize( vNormal ); float nlD = 
     vec3 w = piel * vec3( .38, .15, .08 ), nl = mix( vec3( nlD ), vec3( nlS ), piel * vec3( .85, .55, .4 ) );
     reflectedLight.directDiffuse += clamp( ( nl + w ) / ( ( 1. + w ) * ( 1. + w ) ), 0., 1. ) * directLight.color * BRDF_Lambert( material.diffuseColor ); }`);
 if(PIEL === CUERPO) console.error("No se pudo armar la piel con esta versión de three");
-function preparar(m){ m.metalness = 0; m.metalnessMap = null; m.aoMapIntensity = .6; m.userData.ns = m.normalScale ? m.normalScale.clone() : null;
+// Las cabezas terminadas en Blender traen cada parte con su material (ojo, lagrimal, pelo, pestana, ceja): no son piel.
+const PARTE = /^(ojo|lagrimal|pelo|pestana|ceja)/;
+function preparar(m){ if(PARTE.test(m.name)) return; m.metalness = 0; m.metalnessMap = null; m.aoMapIntensity = .6; m.userData.ns = m.normalScale ? m.normalScale.clone().multiplyScalar(m.name === "piel" ? 4 : 1) : null;   // "piel" ya viene con el relieve justo: 25 % = tal cual
   m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace("#include <lights_physical_pars_fragment>", PIEL).replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp( roughnessFactor, .46, 1. );"); }; m.needsUpdate = true; }
 function relieve(){ const k = +$("#rel").value / 100; if(act) act.traverse(o => { const m = o.userData.mat || o.material; if(o.isMesh) [].concat(m).forEach(x => { if(x.userData.ns) x.normalScale.copy(x.userData.ns).multiplyScalar(k); }); }); }
 const CAM = {frente: 0, tres_cuartos: -45, perfil_izq: 90, perfil_der: -90, nuca: 180}; let act = null, idAct = null, arc = false, vistaAct = "frente";
