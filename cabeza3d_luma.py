@@ -34,7 +34,7 @@ from personajes import (FAL_BASE, PJ_DIR, _bind, _cobrar, _compress_ref, _doc, _
                         gemini_generate)
 from videos_luma import _spawn
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 PREF = "/cabeza3d"
 API = PREF + "/api"
 MODELO = os.getenv("FAL_CABEZA3D_MODEL", "fal-ai/hyper3d/rodin/v2.5")
@@ -241,20 +241,30 @@ class _Rechazo(Exception):
 
 
 async def _esperar(cli: httpx.AsyncClient, h: Dict[str, str], job: Dict[str, Any], pid: str) -> Dict[str, Any]:
+    fallas, vueltas = 0, 0
     while True:
-        if time.time() - float(job["inicio"]) > ESPERA_MAX:
-            raise RuntimeError(f"fal no terminó en {ESPERA_MAX // 60} minutos. Buscalo en tu panel de fal.")
+        if time.time() - float(job.get("desde") or job["inicio"]) > ESPERA_MAX:
+            raise RuntimeError(f"fal no terminó en {ESPERA_MAX // 60} minutos.")
+        d, mal = {}, ""
         try:
             r = await cli.get(job["status_url"], headers=h)
             d = r.json() if r.status_code < 300 else {}
-        except (httpx.HTTPError, ValueError):
-            d = {}
+            mal = "" if d else f"HTTP {r.status_code}: {r.text[:200]}"
+        except (httpx.HTTPError, ValueError) as e:
+            mal = f"{type(e).__name__}: {e}"
         st = str(d.get("status") or "").upper()
+        if vueltas % 12 == 0 or mal:
+            print(f"[cabeza3d] fal estado={st or '-'} {mal} {job['status_url']}", flush=True)
+        vueltas += 1
+        fallas = fallas + 1 if mal else 0
+        if fallas >= 12:          # un minuto seguido sin poder preguntar: decirlo, no girar a ciegas
+            raise RuntimeError(f"No puedo consultar el pedido en fal ({mal}).")
         if st == "COMPLETED":
             break
         if st in ("FAILED", "ERROR", "CANCELLED"):
             raise RuntimeError(f"fal falló: {json.dumps(d)[:300]}")
-        paso = (f"En la cola de fal (puesto {d.get('queue_position')})…" if st == "IN_QUEUE" else "Esculpiendo la cabeza…")
+        paso = (f"En la cola de fal (puesto {d.get('queue_position')})…" if st == "IN_QUEUE" else f"fal no contesta bien ({mal[:120]}). Reintentando…" if mal
+                else "Esculpiendo la cabeza…")
         if paso != job.get("paso"):
             job["paso"] = paso
             await kv.set(_k_job(pid), job, ttl=7 * 86400)
@@ -340,7 +350,7 @@ async def api_ver(pid: str) -> Dict[str, Any]:
                    "pedido. Mirá en tu panel de fal si llegó a salir antes de volver a pedirla."}
             await kv.set(_k_job(pid), job, ttl=7 * 86400)
     if isinstance(job, dict):
-        job = {k: job.get(k) for k in ("estado", "error", "paso", "inicio", "hd")}
+        job = {k: job.get(k) for k in ("estado", "error", "paso", "inicio", "hd")} | {"pedido": bool(job.get("status_url"))}
     return {"nombre": doc.get("nombre") or "Personaje", "retrato": bool((doc.get("hoja") or {}).get("retrato")),
             "refs": d["refs"], "job": job or None, "fal": bool(await _fal_key()),
             "versiones": [{k: v for k, v in x.items() if k != "url"} for x in d["versiones"]],
@@ -453,6 +463,20 @@ async def api_generar(pid: str, payload: Dict[str, Any] = Body(default={})) -> D
     await _poner(_k_job(pid), {"estado": "en_curso", "inicio": time.time(), "paso": "Mandando las fotos…", "hd": hd,
                                "calidad": calidad, "vistas": vistas, "nombre": doc.get("nombre") or ""})
     _arrancar(pid)
+    return {"ok": True}
+
+
+@router.post(API + "/{pid}/retomar")
+async def api_retomar(pid: str) -> Dict[str, Any]:
+    """Vuelve a buscar el MISMO pedido en fal (no se paga otro)."""
+    await _doc(pid)
+    job = await kv.get(_k_job(pid))
+    if not isinstance(job, dict) or not job.get("status_url"):
+        raise HTTPException(404, "No hay un pedido para retomar.")
+    if (_pfx(), pid) not in _EN_CURSO:
+        await _poner(_k_job(pid), {**job, "estado": "en_curso", "error": "", "paso": "Buscándolo en fal…",
+                                   "desde": time.time()})
+        _arrancar(pid)
     return {"ok": True}
 
 
@@ -596,7 +620,7 @@ function pintarJob(){
   $("#bGen").disabled = vivo || !D.refs.frente || !D.fal || !!OCUP.size;
   if(vivo){ e.className = "hint"; e.textContent = `${j.paso || "Trabajando…"} Van ${Math.max(0, Math.round((Date.now() / 1000 - j.inicio) / 60))} min. Podés cerrar la página: sigue sola.`;
     tJob = setTimeout(async () => { try{ await cargar(); if(!D.job && D.versiones.length){ VER = D.versiones[0].id; pintar(); toast("✓ Cabeza lista"); } }catch(x){ pintarJob(); } }, 6000); }
-  else if(j && j.estado === "error"){ e.className = "mal"; e.innerHTML = esc(j.error) + ' <button class="sm" id="bCerrar">Cerrar</button>'; $("#bCerrar").onclick = async () => { await api("/job", {method: "DELETE"}); cargar(); }; }
+  else if(j && j.estado === "error"){ e.className = "mal"; e.innerHTML = esc(j.error) + (j.pedido ? ' <button class="sm" id="bReto">↻ Volver a buscarla (no se cobra)</button>' : "") + ' <button class="sm" id="bCerrar">Cerrar</button>'; if($("#bReto")) $("#bReto").onclick = async () => { try{ await post("/retomar"); }catch(x){ toast(x.message); } cargar(); }; $("#bCerrar").onclick = async () => { await api("/job", {method: "DELETE"}); cargar(); }; }
   else { e.className = "hint"; e.textContent = !D.fal ? "Falta la clave de fal: se carga en Fotos → Ajustes." : !D.refs.frente ? "Hace falta por lo menos la foto de frente. Con las 5 sale mucho mejor." : `Usa las ${Object.keys(D.refs).length} fotos de arriba. Tarda varios minutos y se cobra en tu cuenta de fal.`; }
 }
 $("#hd").onchange = pintarJob;
