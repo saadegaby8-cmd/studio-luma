@@ -4203,3 +4203,8 @@ Página `/cabeza3d?pj=<id>` (botón en Personajes → Ficha, abajo de Cara HD). 
 
 El .glb va al disco y a Redis en trozos (hasta 60 MB), y a Drive si está conectado. Máximo 4 cabezas por personaje.
 Si fal rechaza el formato del pedido (422) prueba con el otro nombre del campo; un pedido aceptado nunca se repite.
+
+## Cabeza 3D v1.0.1 — Que diga la verdad mientras espera
+
+Si fal contesta con error al consultar el pedido, se ve en la pantalla y queda en el log (antes seguía diciendo
+"Esculpiendo"). Un minuto seguido así lo corta con el motivo, y "Volver a buscarla" retoma el mismo pedido sin pagar.
