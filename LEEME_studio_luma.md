@@ -4190,3 +4190,16 @@ Corrección: el stock y los pedidos van en DOCENAS, no en unidades. "Entró", "E
 "En bultos" divide por el bulto (50 docenas; 100 en colaless, vedetinas y short). En la nota de pedido la cantidad
 es en docenas y el precio es por docena (subtotal = docenas × precio). Se quitó la columna "en docenas" y el
 selector docenas/unidades. Los números ya cargados no cambian: sólo cambia cómo se leen.
+
+## Cabeza 3D v1.0.0 — La cabeza de un personaje en 3D (`cabeza3d_luma.py`)
+
+Página `/cabeza3d?pj=<id>` (botón en Personajes → Ficha, abajo de Cara HD). Tres pasos:
+
+1. **Fotos de referencia**: frente, 3/4, los dos perfiles y la nuca, con el pelo tirante, sin aros, cara neutra y
+   luz pareja. Se suben o se hacen con IA desde el retrato aprobado (la de frente primero; las otras la miran).
+2. **Hacer la cabeza**: Rodin 2.5 por fal (`FAL_CABEZA3D_MODEL`), US$0,40, o US$1,20 con texturas 4K. El pedido
+   queda anotado: si el servidor se reinicia, retoma el mismo, no paga otro. Se puede importar un .glb de otro lado.
+3. **Verla**: cinco cámaras iguales a las fotos, comparar al lado de la foto, tres luces, sin textura, bajar .glb.
+
+El .glb va al disco y a Redis en trozos (hasta 60 MB), y a Drive si está conectado. Máximo 4 cabezas por personaje.
+Si fal rechaza el formato del pedido (422) prueba con el otro nombre del campo; un pedido aceptado nunca se repite.

@@ -119,7 +119,7 @@ from videos_luma import (
 # ─────────────────────────────────────────────────────────────────────────────
 
 ROUTE_PREFIX = os.environ.get("PERSONAJES_PREFIX", "/personajes").rstrip("/")
-VERSION = "1.11.0"   # subí este número cada vez que cambiamos el archivo
+VERSION = "1.12.0"   # subí este número cada vez que cambiamos el archivo
 
 # Google dio de baja gemini-2.5-flash para cuentas nuevas (14/9/2026) y pide
 # gemini-3.6-flash. Si vuelve a pasar, el error de Google trae el modelo nuevo
@@ -2267,6 +2267,8 @@ async def api_borrar(pid: str) -> Dict[str, Any]:
         await kv.delete(_k_img(pid, k))
     for k in (_k_chat(pid), _k_gal(pid), _k_diario(pid), _k_doc(pid)):
         await kv.delete(k)
+    from cabeza3d_luma import borrar_todo   # import tardío: cabeza3d importa de acá
+    await borrar_todo(pid)
     await kv.set(_k_indice(), [x for x in await _indice() if x != pid])
     return {"ok": True, "nombre": doc.get("nombre")}
 
@@ -3428,6 +3430,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       textura de piel que ven). ~US$0,15 cada una.</p>
       <div class="hd" id="hd"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="go" id="btnHd">🔍 Hacer las 3 (~US$0,45)</button></div>
+
+      <h3>🗿 Cabeza 3D</h3>
+      <p class="hint">Su cabeza en 3D, hecha con fotos de frente, de costado y de atrás: la girás, le cambiás la luz y la bajás en .glb.</p>
+      <button onclick="location.href='/cabeza3d?pj=' + PJ.id">🗿 Abrir la cabeza 3D</button>
 
       <h3>Quién es</h3>
       <div class="row">
