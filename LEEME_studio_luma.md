@@ -4221,3 +4221,9 @@ Si fal contesta con error al consultar el pedido, se ve en la pantalla y queda e
 
 - Al lado de "Bajar .glb": copia el link del original en fal, para trabajar la cabeza afuera sin subir 80 MB. Quien
   tenga ese link puede bajar el modelo. Las importadas no tienen.
+
+## Cabeza 3D v1.2.0 — Cabezas terminadas en Blender
+
+- El visor reconoce por el nombre del material las partes que no son piel (`ojo`, `lagrimal`, `pelo`, `pestana`,
+  `ceja`) y las deja como vienen: el ojo refleja la ventana y el pelo no se ilumina como piel. El material `piel` trae
+  el relieve ya corregido: con el control en 25 se ve tal cual.
