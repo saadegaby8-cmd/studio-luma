@@ -34,7 +34,7 @@ from personajes import (FAL_BASE, PJ_DIR, _bind, _cobrar, _compress_ref, _doc, _
                         gemini_generate)
 from videos_luma import _spawn
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 PREF = "/cabeza3d"
 API = PREF + "/api"
 MODELO = os.getenv("FAL_CABEZA3D_MODEL", "fal-ai/hyper3d/rodin/v2.5")
@@ -45,6 +45,7 @@ MAX_GLB = 120 * 1024 * 1024
 MAX_KV = 60 * 1024 * 1024        # hasta acá va una copia a Redis (el disco se borra al redeployar)
 TROZO = 3 * 1024 * 1024
 MAX_VERSIONES = 4
+MAX_FOTOS = 12
 
 VISTAS: Dict[str, Any] = {
     "frente": ("De frente", "straight FRONT view: face and shoulders square to the camera, looking into the lens, "
@@ -76,6 +77,24 @@ _PROMPT_REF = (
     "watermark.{correccion}"
 )
 
+_PROMPT_FOTO = (
+    "Take a REAL PHOTOGRAPH of the adult woman in the reference photos.\n"
+    "IMAGE 1 is only a rough 3D mock-up. Take from it ONLY: the camera angle, the head pose, the framing and where the "
+    "light comes from ({luz}). Ignore its surface completely: its plastic skin, its embossed freckles, its painted eyes, "
+    "its solid hair and its cut-off shoulders are defects of the mock-up and must not appear.\n"
+    "{refs} are real photos of HER: her identity comes from them and must be unmistakable — same face shape, eyes and "
+    "iris colour, eyebrows, nose, lips, jaw, ears, freckles and moles (flat pigment in the skin, never bumps or holes), "
+    "hair colour. Do not beautify her, do not change her age.\n"
+    "LOOK: an actual portrait shot on a full-frame camera with an 85mm lens at f/2.8, focus on the near eye, gentle "
+    "falloff towards the ears. Living skin: light scattering softly under it, fine pores, faint vellus hair, slight "
+    "natural redness and uneven tone, moist lower eyelid, real catchlights, individual eyelashes and eyebrow hairs, "
+    "separate strands and a few flyaway hairs along the hairline. Natural contrast, no HDR, no sharpening halo, no "
+    "retouching, no CGI look.\n"
+    "{pedido}\nOne single photograph, one person, no text, no watermark."
+)
+_LUCES = {"pareja": "soft and even, frontal", "ventana": "a large soft window at one side, as in the mock-up",
+          "contra": "warm light from behind, soft fill in front"}
+
 router = APIRouter(dependencies=[Depends(_bind)])
 _EN_CURSO: set = set()           # (cuenta, personaje) con un trabajo vivo en ESTE proceso
 
@@ -93,11 +112,16 @@ def _k_job(pid: str) -> str:
     return _k(pid) + ":job"
 
 
+def _k_foto3(pid: str, fid: str) -> str:
+    return _k(pid) + f":foto:{fid}"
+
+
 async def _estado(pid: str) -> Dict[str, Any]:
     d = await kv.get(_k(pid))
     d = d if isinstance(d, dict) else {}
     d.setdefault("refs", {})
     d.setdefault("versiones", [])
+    d.setdefault("fotos", [])
     return d
 
 
@@ -179,6 +203,8 @@ async def borrar_todo(pid: str) -> None:
         await _borrar_glb(pid, v)
     for v in VISTAS:
         await kv.delete(_k_ref(pid, v))
+    for f in (await _estado(pid)).get("fotos") or []:
+        await kv.delete(_k_foto3(pid, f["id"]))
     await kv.delete(_k_job(pid))
     await kv.delete(_k(pid))
 
@@ -354,7 +380,8 @@ async def api_ver(pid: str) -> Dict[str, Any]:
     return {"nombre": doc.get("nombre") or "Personaje", "retrato": bool((doc.get("hoja") or {}).get("retrato")),
             "refs": d["refs"], "job": job or None, "fal": bool(await _fal_key()),
             "versiones": [{k: v for k, v in x.items() if k != "url"} for x in d["versiones"]],
-            "costo_foto": _pricing(await get_settings()).get("2K", 0.12)}
+            "fotos": d["fotos"], "costo_foto": _pricing(await get_settings()).get("2K", 0.12),
+            "costo_real": _pricing(await get_settings()).get("4K", 0.15)}
 
 
 @router.get(API + "/{pid}/ref/{vista}")
@@ -533,6 +560,73 @@ async def api_glb_borrar(pid: str, vid: str) -> Dict[str, Any]:
     return {"ok": True}
 
 
+@router.post(API + "/{pid}/foto")
+async def api_foto(pid: str, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """La vista del visor (ángulo, encuadre, luz) hecha FOTO, con la cara de sus fotos de referencia."""
+    doc = await _doc(pid)
+    vista = payload.get("vista") if payload.get("vista") in VISTAS else "frente"
+    try:
+        guia = _compress_ref(base64.b64decode(_strip_data_url(str(payload.get("image") or ""))), max_dim=1280, q=90)
+    except Exception:
+        raise HTTPException(400, "No llegó la imagen del visor.")
+    refs = []
+    for v in dict.fromkeys(("frente", vista, "tres_cuartos")):
+        b = await kv.get(_k_ref(pid, v))
+        if b:
+            refs.append(b)
+    hd = await caras_hd(doc)
+    refs += [hd[k] for k in ("cara_hd", "ojos_hd") if hd.get(k)]
+    if not refs:
+        b = await kv.get(_k_img(pid, "retrato"))
+        if not b:
+            raise HTTPException(400, "Hace falta por lo menos una foto de referencia o el retrato aprobado.")
+        refs = [b]
+    settings = await get_settings()
+    est = _pricing(settings).get("4K", 0.15)
+    await _cobrar(est)
+    pedido = _texto(payload.get("pedido"), 400)
+    parts: List[Dict[str, Any]] = [{"text": _PROMPT_FOTO.format(
+        luz=_LUCES.get(str(payload.get("luz")), _LUCES["ventana"]),
+        refs="IMAGE 2" if len(refs) == 1 else f"IMAGES 2 to {len(refs) + 1}",
+        pedido=("ALSO (this wins over the mock-up): " + pedido) if pedido else
+        "Hair, clothes and background: as in the reference photos, with complete shoulders.")},
+        {"text": "IMAGE 1 (3D mock-up):"}, _img_part(guia)]
+    for i, b in enumerate(refs, 2):
+        parts += [{"text": f"IMAGE {i} (real photo of her):"}, _img_part(b)]
+    img = await gemini_generate(parts, settings, aspect="1:1", image_size="4K", save_prompt=False)
+    await budget_record("cabeza3d", "4K", est, 1, note=f"foto desde el 3D de {doc.get('nombre', '')}")
+    fid = secrets.token_hex(6)
+    await _poner(_k_foto3(pid, fid), _compress_ref(img, max_dim=3072, q=90))
+    async with _LOCK:
+        d = await _estado(pid)
+        d["fotos"] = [{"id": fid, "ts": int(time.time()), "vista": vista}] + d["fotos"]
+        for f in d["fotos"][MAX_FOTOS:]:
+            await kv.delete(_k_foto3(pid, f["id"]))
+        d["fotos"] = d["fotos"][:MAX_FOTOS]
+        await _poner(_k(pid), d)
+    await _guardar_en_drive(f"{_slug(doc.get('nombre', ''))}-foto3d-{fid}.png", img, "image/png")
+    return {"ok": True, "id": fid}
+
+
+@router.get(API + "/{pid}/foto/{fid}")
+async def api_foto_ver(pid: str, fid: str) -> Response:
+    b = await kv.get(_k_foto3(pid, fid)) if re.fullmatch(r"[0-9a-f]{12}", fid) else None
+    if not b:
+        raise HTTPException(404, "Esa foto no está.")
+    return Response(base64.b64decode(b), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.delete(API + "/{pid}/foto/{fid}")
+async def api_foto_borrar(pid: str, fid: str) -> Dict[str, Any]:
+    await _doc(pid)
+    async with _LOCK:
+        d = await _estado(pid)
+        d["fotos"] = [f for f in d["fotos"] if f["id"] != fid]
+        await _poner(_k(pid), d)
+    await kv.delete(_k_foto3(pid, fid))
+    return {"ok": True}
+
+
 @router.get(PREF, response_class=HTMLResponse)
 async def pagina() -> HTMLResponse:
     return HTMLResponse(PAGINA, headers={"Cache-Control": "no-store"})
@@ -557,6 +651,7 @@ input[type=text],select{background:#141318;color:var(--ink);border:1px solid var
 .visor{display:grid;grid-template-columns:1fr;gap:10px} .visor.dos{grid-template-columns:1fr 1fr}
 #caja{position:relative;aspect-ratio:1;max-height:76vh;width:100%;border-radius:12px;overflow:hidden;background:#77777a} #caja canvas{display:block;width:100%!important;height:100%!important}
 #fotoCmp{width:100%;aspect-ratio:1;max-height:76vh;object-fit:cover;border-radius:12px;display:none} .dos #fotoCmp{display:block}
+.fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin-top:12px} .fotos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block;margin-bottom:6px}
 #msgV{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;color:#fff}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#000;color:#fff;border:1px solid var(--line);padding:9px 16px;border-radius:10px;display:none;max-width:92vw;z-index:9}
 @media(max-width:760px){.refs{grid-template-columns:1fr 1fr}.visor.dos{grid-template-columns:1fr}}
@@ -581,9 +676,14 @@ input[type=text],select{background:#141318;color:var(--ink);border:1px solid var
   <div class="visor" id="visor"><div id="caja"><div id="msgV"></div></div><img id="fotoCmp" alt="Foto de referencia"></div>
   <div class="fila" style="margin-top:10px" id="camaras"></div>
   <div class="fila" style="margin-top:8px"><button class="sm" id="bCmp">Comparar con la foto</button>
-    <select id="luz"><option value="pareja">Luz pareja</option><option value="ventana">Ventana de costado</option><option value="contra">Contraluz</option></select>
+    <select id="luz"><option value="ventana">Ventana de costado</option><option value="pareja">Luz pareja</option><option value="contra">Contraluz</option></select>
+    <label class="fila hint">Relieve de la piel <input type="range" id="rel" min="0" max="100" value="25" style="width:110px"></label>
     <button class="sm" id="bArc">Sin textura (ver la forma)</button><button class="sm" id="bGiro">↻ Está mirando para otro lado</button>
     <a class="btn sm" id="bBajar">⬇️ Bajar .glb</a><button class="sm" id="bFoto">📷 Bajar foto</button><button class="sm" id="bBorrar">🗑 Borrar</button></div></div>
+<div class="card" id="cFoto" style="display:none"><h2>4 · Convertirla en foto real</h2>
+  <p class="hint">Girá la cabeza, elegí la luz y tocá el botón: sale una foto en alta con ese ángulo y esa luz, y con la cara de sus fotos. El 3D es la guía; la piel, los ojos y el pelo salen de verdad.</p>
+  <div class="fila"><input type="text" id="pedFoto" placeholder="Opcional: pelo suelto, corpiño negro, fondo de playa…" style="flex:1;min-width:220px"><button class="go" id="bReal">📸 Hacer la foto</button></div>
+  <div class="fotos" id="fotos"></div></div>
 </main><div id="toast"></div>
 <script>
 const API = "%%API%%", PID = new URLSearchParams(location.search).get("pj") || "", VISTAS = %%VISTAS%%, C1 = %%COSTO%%, C4 = %%COSTO4K%%;
@@ -608,7 +708,10 @@ function pintar(){
   document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { paraVista = b.dataset.s; $("#fRef").click(); });
   document.querySelectorAll("[data-q]").forEach(b => b.onclick = async () => { try{ await api("/ref/" + b.dataset.q, {method: "DELETE"}); await cargar(); }catch(e){ toast(e.message); } });
   pintarJob();
-  $("#cVisor").style.display = D.versiones.length ? "" : "none";
+  $("#cVisor").style.display = $("#cFoto").style.display = D.versiones.length ? "" : "none";
+  if(!window.__haciendo) $("#bReal").textContent = `📸 Hacer la foto (~${plata(D.costo_real)})`;
+  $("#fotos").innerHTML = D.fotos.map(f => { const u = `${API}/${PID}/foto/${f.id}`; return `<div><a href="${u}" target="_blank"><img src="${u}" loading="lazy"></a><a class="btn sm" href="${u}" download="foto-${f.id}.jpg">⬇️ Bajar</a> <button class="sm" data-bf="${f.id}">🗑</button></div>`; }).join("");
+  document.querySelectorAll("[data-bf]").forEach(b => b.onclick = async () => { if(!confirm("¿Borrar esta foto?")) return; try{ await api("/foto/" + b.dataset.bf, {method: "DELETE"}); await cargar(); }catch(e){ toast(e.message); } });
   if(D.versiones.length && !D.versiones.some(x => x.id === VER)) VER = D.versiones[0].id;
   $("#vers").innerHTML = D.versiones.map((x, i) => `<button class="sm ${x.id === VER ? "on" : ""}" data-ver="${x.id}">Cabeza ${D.versiones.length - i} · ${esc(x.origen || "")}${x.hd ? " 4K" : ""} · ${x.mb} MB</button>`).join("");
   document.querySelectorAll("[data-ver]").forEach(b => b.onclick = () => { VER = b.dataset.ver; pintar(); });
@@ -649,14 +752,32 @@ import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {RoomEnvironment} from "three/addons/environments/RoomEnvironment.js";
 const caja = $("#caja"), ren = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true});
-ren.setPixelRatio(Math.min(2, devicePixelRatio || 1)); ren.toneMapping = THREE.ACESFilmicToneMapping; caja.prepend(ren.domElement);
+ren.setPixelRatio(Math.min(2, devicePixelRatio || 1)); ren.toneMapping = THREE.AgXToneMapping; ren.toneMappingExposure = 1.25; ren.shadowMap.enabled = true; ren.shadowMap.type = THREE.PCFSoftShadowMap; ren.shadowMap.autoUpdate = false; caja.prepend(ren.domElement);
 const esc3 = new THREE.Scene(), cam = new THREE.PerspectiveCamera(20, 1, .01, 100), orb = new OrbitControls(cam, ren.domElement);
 esc3.background = new THREE.Color(0x77777a); esc3.environment = new THREE.PMREMGenerator(ren).fromScene(new RoomEnvironment(), .04).texture;
 orb.enableDamping = true; orb.minDistance = 1; orb.maxDistance = 12;
-const amb = new THREE.HemisphereLight(0xffffff, 0xbbbbbb, 1), sol = new THREE.DirectionalLight(0xffffff, 0); esc3.add(amb, sol);
-const LUZ = {pareja: [1.4, 0, 0, 0, 0, 0x77777a, 0xffffff], ventana: [.25, 3.2, -4, 1.5, 2, 0x4a4a4e, 0xfff1e0], contra: [.2, 4.5, 2, 2.5, -4, 0x26262a, 0xffe2c0]};
-function luz(k){ const [a, s, x, y, z, f, c] = LUZ[k]; amb.intensity = a; sol.intensity = s; sol.position.set(x, y, z); sol.color.set(c); esc3.background.set(f);
-  esc3.traverse(o => { if(o.isMesh) [].concat(o.material).forEach(m => { m.envMapIntensity = k === "pareja" ? .8 : .22; }); }); }
+const amb = new THREE.HemisphereLight(0xffffff, 0xb8a596, 1); esc3.add(amb);
+// Una ventana no es un punto: 7 luces repartidas en un panel grande dan sombras de borde blando. Las sombras se
+// calculan una sola vez (la cabeza está quieta), así que no pesan al girar.
+const PANEL = [[0,0],[1,0],[-1,0],[0,1],[0,-1],[.7,.7],[-.7,-.7]].map(p => { const l = new THREE.DirectionalLight(0xffffff, 0); l.castShadow = true; l.shadow.mapSize.set(1024, 1024);
+  Object.assign(l.shadow.camera, {left: -1.1, right: 1.1, top: 1.1, bottom: -1.1, near: .5, far: 12}); l.shadow.bias = -.0006; l.shadow.normalBias = .012; l.shadow.radius = 5; esc3.add(l); return [l, p]; });
+//           ambiente, entorno, ventana, posición, tamaño del panel, fondo, color
+const LUZ = {ventana: [.35, .3, 3.1, [-3.2, 1.5, 3], 1.5, 0x5b5a5c, 0xfff0e0], pareja: [.9, .55, 1.5, [0, 1.2, 5], 2.6, 0x8b8b8d, 0xffffff], contra: [.45, .28, 4.2, [2.6, 2, -3.2], 1.3, 0x343336, 0xffdcb8]};
+function luz(k){ const [a, e, s, pos, tam, f, c] = LUZ[k]; amb.intensity = a; esc3.background.set(f);
+  const d = new THREE.Vector3(...pos).normalize(), u = new THREE.Vector3(0, 1, 0).cross(d).normalize(), v = d.clone().cross(u);
+  PANEL.forEach(([l, [x, y]]) => { l.position.set(...pos).addScaledVector(u, x * tam).addScaledVector(v, y * tam); l.color.set(c); l.intensity = s / PANEL.length; });
+  if(act) act.traverse(o => { if(o.isMesh) [].concat(o.material).forEach(m => { m.envMapIntensity = e; }); }); ren.shadowMap.needsUpdate = true; }
+// PIEL: la luz entra y sale un poco más allá, sobre todo la roja. Eso ablanda el borde de la sombra y lo entibia. El rojo
+// además mira la forma suave (sin el relieve del mapa): por eso las pecas dejan de parecer pozos.
+const CUERPO = THREE.ShaderChunk.lights_physical_pars_fragment, DIF = "reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );";
+const PIEL = CUERPO.replace(DIF, `{ vec3 nS = normalize( vNormal ); float nlD = dot( geometryNormal, directLight.direction ), nlS = dot( nS, directLight.direction );
+    vec3 kc = material.diffuseColor; float piel = smoothstep( .12, .4, ( kc.r - kc.b ) / max( kc.r, .02 ) );
+    vec3 w = piel * vec3( .38, .15, .08 ), nl = mix( vec3( nlD ), vec3( nlS ), piel * vec3( .85, .55, .4 ) );
+    reflectedLight.directDiffuse += clamp( ( nl + w ) / ( ( 1. + w ) * ( 1. + w ) ), 0., 1. ) * directLight.color * BRDF_Lambert( material.diffuseColor ); }`);
+if(PIEL === CUERPO) console.error("No se pudo armar la piel con esta versión de three");
+function preparar(m){ m.metalness = 0; m.metalnessMap = null; m.aoMapIntensity = .6; m.userData.ns = m.normalScale ? m.normalScale.clone() : null;
+  m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace("#include <lights_physical_pars_fragment>", PIEL).replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp( roughnessFactor, .46, 1. );"); }; m.needsUpdate = true; }
+function relieve(){ const k = +$("#rel").value / 100; if(act) act.traverse(o => { const m = o.userData.mat || o.material; if(o.isMesh) [].concat(m).forEach(x => { if(x.userData.ns) x.normalScale.copy(x.userData.ns).multiplyScalar(k); }); }); }
 const CAM = {frente: 0, tres_cuartos: -45, perfil_izq: 90, perfil_der: -90, nuca: 180}; let act = null, idAct = null, arc = false, vistaAct = "frente";
 const barro = new THREE.MeshStandardMaterial({color: 0xb9aea6, roughness: .75});
 // +Z es hacia donde mira. Su lado izquierdo queda en +X: para verlo, la cámara va a +X.
@@ -672,11 +793,20 @@ window.mostrar = id => { if(id === idAct){ foto(); return; } idAct = id; $("#msg
   if(act){ esc3.remove(act); act.traverse(o => { if(o.isMesh) o.geometry.dispose(); }); act = null; }
   new GLTFLoader().load(`${API}/${PID}/glb/${id}.glb`, g => { if(id !== idAct) return; const m = g.scene, c = new THREE.Box3().setFromObject(m), t = c.getSize(new THREE.Vector3()), p = c.getCenter(new THREE.Vector3());
       const e = 1.25 / Math.max(t.x, t.y, t.z); m.position.sub(p); const caj = new THREE.Group(); caj.add(m); caj.scale.setScalar(e); caj.rotation.y = +(localStorage.getItem(kGiro(id)) || 0);
-      act = caj; esc3.add(caj); $("#msgV").textContent = ""; textura(); medir(); ir("frente"); window.__lista = true; },
+      m.traverse(o => { if(o.isMesh){ o.castShadow = o.receiveShadow = true; if(!o.geometry.attributes.normal) o.geometry.computeVertexNormals(); [].concat(o.material).forEach(preparar); } });
+      act = caj; esc3.add(caj); relieve(); $("#msgV").textContent = ""; textura(); medir(); ir("frente"); window.__lista = true; },
     undefined, () => { $("#msgV").textContent = "No se pudo abrir el modelo."; idAct = null; }); };
 $("#bCmp").onclick = () => { $("#bCmp").classList.toggle("on"); if($("#bCmp").classList.contains("on") && !D.refs[vistaAct]) toast("Esa vista no tiene foto."); foto(); };
 $("#luz").onchange = () => luz($("#luz").value); $("#bArc").onclick = () => { arc = !arc; textura(); };
-$("#bGiro").onclick = () => { if(!act) return; act.rotation.y = (act.rotation.y + Math.PI / 2) % (2 * Math.PI); localStorage.setItem(kGiro(idAct), act.rotation.y); };
+$("#bGiro").onclick = () => { if(!act) return; act.rotation.y = (act.rotation.y + Math.PI / 2) % (2 * Math.PI); localStorage.setItem(kGiro(idAct), act.rotation.y); ren.shadowMap.needsUpdate = true; };
+$("#rel").oninput = relieve;
+$("#bReal").onclick = async () => { if(!act) return toast("Esperá a que cargue la cabeza."); const b = $("#bReal"), eraArc = arc; if(eraArc){ arc = false; textura(); }
+  orb.update(); ren.render(esc3, cam); const image = ren.domElement.toDataURL("image/jpeg", .92); if(eraArc){ arc = true; textura(); }
+  // la foto de referencia más parecida a este ángulo
+  const g = Math.atan2(cam.position.x, cam.position.z) * 180 / Math.PI, dif = v => Math.abs(((g - CAM[v]) % 360 + 540) % 360 - 180), vista = Object.keys(CAM).sort((x, y) => dif(x) - dif(y))[0];
+  window.__haciendo = true; b.disabled = true; b.textContent = "Sacando la foto… (1 a 2 minutos)";
+  try{ await post("/foto", {image, vista, luz: $("#luz").value, pedido: $("#pedFoto").value}); toast("✓ Foto lista"); }catch(e){ toast(e.message, 9000); }
+  window.__haciendo = false; b.disabled = false; cargar().catch(() => {}); };
 $("#bFoto").onclick = () => { ren.render(esc3, cam); const a = document.createElement("a"); a.href = ren.domElement.toDataURL("image/png"); a.download = "cabeza-3d.png"; a.click(); };
 new ResizeObserver(medir).observe(caja);
 (function f(){ requestAnimationFrame(f); if(!act) return; orb.update(); ren.render(esc3, cam); })();

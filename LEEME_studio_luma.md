@@ -4208,3 +4208,11 @@ Si fal rechaza el formato del pedido (422) prueba con el otro nombre del campo; 
 
 Si fal contesta con error al consultar el pedido, se ve en la pantalla y queda en el log (antes seguía diciendo
 "Esculpiendo"). Un minuto seguido así lo corta con el motivo, y "Volver a buscarla" retoma el mismo pedido sin pagar.
+
+## Cabeza 3D v1.1.0 — Piel de verdad y "Convertirla en foto real"
+
+- **Visor**: la luz ahora es una ventana grande (siete luces, sombras blandas), la piel deja pasar luz (el rojo se
+  corre y mira la forma suave) y el relieve del mapa baja al 25 % (control "Relieve de la piel"): las pecas dejan de
+  parecer pozos. Sin metal, con brillo mínimo acotado y revelado AgX en vez de ACES.
+- **Foto real**: el botón manda la vista del visor (ángulo, encuadre, luz) como guía y las fotos de referencia como
+  identidad; se genera a 4K. En la página quedan las últimas 12 (a 3072 px) y a Drive, si está conectado, va la original. Se le puede pedir pelo, ropa o fondo.
