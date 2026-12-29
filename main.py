@@ -42,6 +42,7 @@ from catalogo_luma import router as catalogo_router  # noqa: E402
 from prospectos_luma import router as prospectos_router  # noqa: E402
 from clips_luma import router as clips_router  # noqa: E402
 from cabeza3d_luma import router as cabeza3d_router  # noqa: E402
+from estampas_luma import router as estampas_router  # noqa: E402
 
 app = FastAPI(title="Studio Luma", version=VERSION)
 
@@ -104,6 +105,7 @@ app.include_router(lumen_router)        # LUMEN: el programa 3D (proyectos, edit
 app.include_router(cine_router)        # modo Cine: de una idea a un corto o comercial (set 3D, dron continuo) en /cine
 app.include_router(referencias_router)  # kit de referencias: "Mis lugares" en /referencias
 app.include_router(cabeza3d_router)    # CABEZA 3D de un personaje (fotos de referencia → Rodin → visor) en /cabeza3d
+app.include_router(estampas_router)    # VARIAS ESTAMPAS JUNTAS (un .zip) para la pestaña Generar
 app.include_router(clips_router)        # VIDEO POR FOTOGRAMAS (principio, medio, final) con selector de motor en /clips
 
 
