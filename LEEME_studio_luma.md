@@ -4126,6 +4126,19 @@ IMAGE_OTHER, la toma se repite una vez sin esas fotos extra (queda la foto princ
 La prueba real lo descartó: 4 tomas se repitieron sin las fotos extra (avatar + producto solamente) y volvieron a
 dar IMAGE_OTHER. Se quita ese reintento (eran llamadas pagas de más). Queda el registro de cada bloqueo.
 
+## Fotos v2.99.29 — Varias estampas juntas (`estampas_luma.py`)
+
+En Generar, abajo de la foto de la prenda: **📦 Cargar varias estampas juntas**. Se sube UN archivo (un .zip con
+todas las fotos, o varias fotos elegidas a la vez) y aparecen en una grilla con miniatura y nombre.
+
+- Tocar una la pone en la zona de la prenda por el mismo camino que elegirla a mano (reemplaza lo que había y
+  arranca con etiquetas y ficha en cero). Los prompts y la generación no cambian.
+- Quedan guardadas 30 días en la cuenta: siguen ahí al recargar la página y desde otro dispositivo.
+- Cada foto es una estampa y lleva el nombre del archivo. Se guarda tal cual, sin recomprimir. Si se sube dos
+  veces la misma, no se duplica. Lo que no entra se avisa con el motivo.
+- Topes: 60 estampas, 120 MB por archivo, 25 MB por foto; JPG, PNG o WebP.
+- No llama a ningún modelo: cargar y elegir no cuesta nada.
+
 ## Prospectos v1.0.0 — a quién ofrecerle el catálogo (`/prospectos`)
 
 Módulo nuevo `prospectos_luma.py`, pestaña "📇 Prospectos". Lista de locales, revendedoras y distribuidores

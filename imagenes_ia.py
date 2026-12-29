@@ -78,7 +78,7 @@ import claude_director as _claude
 # ─────────────────────────────────────────────────────────────────────────────
 
 ROUTE_PREFIX = os.environ.get("IMAGENES_PREFIX", "/imagenes").rstrip("/")
-VERSION = "2.99.28"   # subí este número cada vez que cambiamos el archivo
+VERSION = "2.99.29"   # subí este número cada vez que cambiamos el archivo
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 FAL_API_KEY = os.getenv("FAL_KEY", "") or os.getenv("FAL_API_KEY", "")
@@ -11784,6 +11784,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div>Tocá para subir una o varias fotos de la prenda</div>
       <input type="file" id="file-gen" accept="image/*" multiple hidden>
     </div>
+    <div id="est-box" style="margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:10px 12px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button type="button" class="ghost" id="est-subir" style="font-size:14px">📦 Cargar varias estampas juntas</button>
+        <span id="est-estado" class="hint" style="margin:0;flex:1;min-width:140px">Un .zip con todas las fotos, o varias fotos a la vez.</span>
+        <button type="button" class="ghost" id="est-vaciar" style="display:none;font-size:12px;padding:6px 10px">Borrar todas</button>
+      </div>
+      <input type="file" id="file-est" accept=".zip,application/zip,application/x-zip-compressed,image/*" multiple hidden>
+      <div id="est-lista" style="display:none;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;margin-top:10px;max-height:380px;overflow:auto"></div>
+    </div>
     <p class="hint" style="margin:6px 0 0">💡 Abajo de cada foto elegí <b>qué muestra</b> (frente, espalda, perfil, detalle…). Con eso la IA sabe qué copiar en cada toma y el inspector deja de confundir una foto de costado con “otro diseño”. Es opcional, pero mejora mucho el resultado.<br>👉 Si tu prenda tiene <b>distinto diseño adelante y atrás</b> (ej: frente liso y espalda a cuadros), subí la foto de <b>espalda</b> y etiquetala: así el diseño de atrás aparece bien hasta en las tomas de frente (en el hombro y los costados). Sumar una de <b>perfil</b> ayuda a que clave dónde cambia un diseño y empieza el otro.</p>
 
     <details class="adv" style="margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:10px 12px">
@@ -12817,7 +12826,8 @@ const DZ_MAP={
   "dz-gen":{get:()=>GEN_PRODUCTS,set:v=>{GEN_PRODUCTS=v;},max:6,tags:true,
             txt:"Tocá para subir una o varias fotos de la prenda",
             after:()=>{GEN_FICHA="";const b=$("#ficha-box");if(b)b.style.display="none";
-                       const s=$("#ficha-status");if(s)s.textContent="";}},
+                       const s=$("#ficha-status");if(s)s.textContent="";
+                       estMarcar();}},
   "dz-gen-back":{get:()=>GEN_PRODUCTS_BACK,set:v=>{GEN_PRODUCTS_BACK=v;},max:3,
                  txt:"Tocá para subir la espalda de la prenda"},
   "dz-prod":{get:()=>PROD_PRODUCTS,set:v=>{PROD_PRODUCTS=v;},max:6,
@@ -12894,6 +12904,75 @@ async function dzAdd(id,inputEl,sumar){
 function dzOnChange(id){return e=>{const s=DZ_SUMAR;DZ_SUMAR=false;return dzAdd(id,e.target,s);};}
 $("#file-gen").onchange=dzOnChange("dz-gen");
 $("#file-gen-back").onchange=dzOnChange("dz-gen-back");
+// ── VARIAS ESTAMPAS JUNTAS (estampas_luma.py): se suben una sola vez y quedan guardadas en
+// la cuenta. Tocar una la pone en la zona de la prenda por el MISMO camino que elegirla a
+// mano (dzAdd): lo que se genera después no cambia en nada.
+let ESTAMPAS=[],EST_URL="",EST_ID="",EST_OCUPADO=false;
+const EST_AYUDA="Un .zip con todas las fotos, o varias fotos a la vez.";
+function estEstado(t,mal){const s=$("#est-estado");s.textContent=t;s.style.color=mal?"var(--bad)":"";}
+function estMarcar(){   // cuál está puesta ahora (si después cambió las fotos a mano, ninguna)
+  const puesta=(GEN_PRODUCTS.length===1&&EST_URL&&GEN_PRODUCTS[0]===EST_URL)?EST_ID:"";
+  $$("#est-lista .est").forEach(d=>{const si=d.dataset.id===puesta;
+    d.style.outline=si?"3px solid var(--rose)":"";
+    d.querySelector(".est-usar").setAttribute("aria-pressed",si?"true":"false");});
+}
+function estPintar(){
+  const c=$("#est-lista"),n=ESTAMPAS.length;
+  c.style.display=n?"grid":"none";$("#est-vaciar").style.display=n?"":"none";
+  c.innerHTML=ESTAMPAS.map(x=>'<div class="est" data-id="'+esc(x.id)+'" style="position:relative;border:1px solid var(--line);border-radius:9px;background:var(--card-2);overflow:hidden">'
+    +'<button type="button" class="est-usar" aria-label="Usar estampa '+esc(x.nombre)+'" style="display:block;width:100%;padding:0;border:none;background:none;color:var(--ink);cursor:pointer;font:inherit">'
+    +'<img src="data:image/jpeg;base64,'+esc(x.thumb)+'" alt="" style="display:block;width:100%;height:84px;object-fit:cover">'
+    +'<span style="display:block;font-size:12px;padding:5px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(x.nombre)+'</span></button>'
+    +'<button type="button" class="est-x" aria-label="Borrar estampa '+esc(x.nombre)+'" title="Borrar esta estampa" style="position:absolute;top:3px;right:3px;width:26px;height:26px;padding:0;line-height:1;border-radius:50%;border:none;background:rgba(0,0,0,.65);color:#fff;font-size:13px;cursor:pointer">✕</button></div>').join("");
+  c.querySelectorAll(".est").forEach(d=>{
+    d.querySelector(".est-usar").onclick=()=>estUsar(d.dataset.id);
+    d.querySelector(".est-x").onclick=()=>estBorrar(d.dataset.id);});
+  estMarcar();
+}
+function estCuantas(){const n=ESTAMPAS.length;return n?(n+(n===1?" estampa guardada":" estampas guardadas")+": tocá una para ponerla en la prenda. Quedan 30 días."):EST_AYUDA;}
+function estErr(e){const m=(e&&e.message)||String(e);return /failed to fetch|network|load failed/i.test(m)?"se cortó la conexión, probá de nuevo":m;}
+async function estPedir(u,o){const r=await fetch(BASE+"/api/estampas"+u,o);
+  if(!r.ok){let d="";try{d=(await r.json()).detail;}catch(e){}throw new Error(d||("Error "+r.status));}return r;}
+async function loadEstampas(){
+  try{ESTAMPAS=(await (await estPedir("")).json()).estampas||[];estPintar();estEstado(estCuantas());}
+  catch(e){estEstado("No pude traer las estampas guardadas: "+estErr(e),true);}
+}
+async function estSubir(files){
+  if(EST_OCUPADO||!files.length)return;
+  EST_OCUPADO=true;$("#est-subir").disabled=true;
+  let nuevas=0,repes=0;const mal=[];
+  for(let i=0;i<files.length;i++){const f=files[i];
+    estEstado("Subiendo"+(files.length>1?" "+(i+1)+" de "+files.length:"")+": "+f.name+"…");
+    try{
+      const r=await (await estPedir("?nombre="+encodeURIComponent(f.name),{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:f})).json();
+      nuevas+=r.agregadas;repes+=r.repetidas;(r.omitidas||[]).forEach(o=>mal.push(o.nombre+" ("+o.motivo+")"));
+      ESTAMPAS=r.estampas||[];estPintar();
+    }catch(e){mal.push(f.name+" ("+estErr(e)+")");}
+  }
+  EST_OCUPADO=false;$("#est-subir").disabled=false;
+  if(nuevas||repes)toast("Estampas cargadas ✓ ("+(nuevas+repes)+")");
+  estEstado(mal.length?"No entraron: "+mal.join(", ")+". "+estCuantas():estCuantas(),mal.length>0);
+}
+async function estUsar(id){
+  const x=ESTAMPAS.find(e=>e.id===id);if(!x||EST_OCUPADO)return;
+  EST_OCUPADO=true;estEstado("Poniendo "+x.nombre+"…");
+  try{
+    const b=await (await estPedir("/"+id+"/foto")).blob();
+    await dzAdd("dz-gen",{files:[new File([b],x.nombre,{type:x.mime})],value:""},false);
+    EST_ID=id;EST_URL=GEN_PRODUCTS[0]||"";estMarcar();
+    estEstado("Puesta: "+x.nombre+". "+estCuantas());toast("Estampa puesta ✓ "+x.nombre);
+  }catch(e){estEstado("No pude poner "+x.nombre+": "+estErr(e),true);toast(estErr(e),true);}
+  EST_OCUPADO=false;
+}
+async function estBorrar(id){
+  const x=ESTAMPAS.find(e=>e.id===id);if(EST_OCUPADO)return;
+  if(!confirm(x?"¿Borrar la estampa "+x.nombre+"?":"¿Borrar las "+ESTAMPAS.length+" estampas guardadas?"))return;
+  try{ESTAMPAS=(await (await estPedir("/"+(x?id:"todas"),{method:"DELETE"})).json()).estampas||[];estPintar();estEstado(estCuantas());}
+  catch(e){toast(estErr(e),true);}
+}
+$("#est-subir").onclick=()=>$("#file-est").click();
+$("#est-vaciar").onclick=()=>estBorrar("");
+$("#file-est").onchange=e=>{const fs=[...e.target.files];e.target.value="";estSubir(fs);};
 // Marca del bloque de "errores a evitar" que agrega el análisis (se reemplaza solo).
 const AUTO_NEG_TAG="⚠ Evitar (del análisis de esta prenda):";
 $("#btn-analyze").onclick=async()=>{
@@ -14451,7 +14530,7 @@ function applyModoFoto(){
 if($("#g-temporada"))$("#g-temporada").addEventListener("change",applyModoFoto);
 if($("#kids-pack"))$("#kids-pack").addEventListener("change",applyModoFoto);
 applyModoFoto();
-loadSettings();loadGenAvatars();loadTemplates();
+loadSettings();loadGenAvatars();loadTemplates();loadEstampas();
 async function loadUser(){
   try{
     const r=await fetch(BASE+"/auth/me",{headers:{accept:"application/json"}});
